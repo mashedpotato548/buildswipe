@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leads · Acme CRM</title>
+<link rel="stylesheet" href="styles.css">
+<script src="app.js"></script>
+</head>
+<body>
+<script>Acme.shell('leads', ['Workspace', 'Leads']);</script>
+
+<div class="page-head">
+  <h1>Leads</h1>
+  <span class="sub">9 open leads · 518,400 MAD in pipeline</span>
+  <div class="spacer"></div>
+  <button class="btn primary" type="button" id="new-lead"></button>
+</div>
+
+<div class="card">
+  <table class="grid">
+    <colgroup><col style="width:134px"><col><col style="width:92px"><col style="width:112px"><col style="width:94px"><col style="width:124px"></colgroup>
+    <thead><tr>
+      <th>Lead</th><th>Company</th><th>City</th><th>Stage</th><th class="num">Value (MAD)</th>
+      <th class="sortable" id="th-last" data-col="last" title="Sort by last contacted">Last contacted<span class="arrow">↕</span></th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="table-foot"><span>Showing 9 of 9 leads</span><div class="spacer"></div><span id="sort-note">Sorted by date added</span></div>
+</div>
+
+<script>Acme.shellEnd();</script>
+<script>
+(function () {
+  var leads = Acme.leads.slice();
+  var dir = null; // null | 'desc' | 'asc'
+  var stageColor = { 'New': 'grey', 'Qualified': 'blue', 'Proposal': 'violet', 'Negotiation': 'amber' };
+  document.getElementById('new-lead').innerHTML = Acme.icon('plus') + 'New lead';
+
+  function render(flash) {
+    var list = leads.slice();
+    if (dir) list.sort(function (a, b) { return dir === 'desc' ? b.last.localeCompare(a.last) : a.last.localeCompare(b.last); });
+    document.getElementById('rows').innerHTML = list.map(function (l) {
+      return '<tr' + (flash ? ' class="flash"' : '') + '><td class="strong">' + Acme.esc(l.name) + '</td><td>' + Acme.esc(l.company) +
+        '</td><td>' + Acme.esc(l.city) + '</td><td><span class="badge ' + stageColor[l.stage] + '">' + l.stage +
+        '</span></td><td class="num">' + Acme.money(l.value, 0) + '</td><td class="mono' + (dir ? ' sorted-col' : '') + '">' +
+        Acme.fmtDate(l.last) + '</td></tr>';
+    }).join('');
+    var th = document.getElementById('th-last');
+    th.classList.toggle('sorted', !!dir);
+    th.querySelector('.arrow').textContent = dir === 'desc' ? '↓' : dir === 'asc' ? '↑' : '↕';
+    document.getElementById('sort-note').textContent =
+      dir === 'desc' ? 'Sorted by last contacted · most recent first' :
+      dir === 'asc' ? 'Sorted by last contacted · oldest first' : 'Sorted by date added';
+  }
+
+  document.getElementById('th-last').addEventListener('click', function () {
+    dir = dir === 'desc' ? 'asc' : 'desc';
+    render(true);
+  });
+  render(false);
+})();
+</script>
+</body>
+</html>

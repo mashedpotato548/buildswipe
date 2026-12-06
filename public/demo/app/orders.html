@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orders · Acme CRM</title>
+<link rel="stylesheet" href="styles.css">
+<script src="app.js"></script>
+</head>
+<body>
+<script>Acme.shell('orders', ['Workspace', 'Orders']);</script>
+
+<div class="page-head">
+  <h1>Orders</h1>
+  <span class="sub" id="count"></span>
+  <div class="spacer"></div>
+  <button class="btn primary" type="button" id="new-order"></button>
+</div>
+
+<div class="card">
+  <div class="toolbar">
+    <div class="dd" id="dd-status" data-key="status" data-label="Status"></div>
+    <div class="dd" id="dd-city" data-key="city" data-label="City"></div>
+    <span class="clear-link" id="clear" hidden>Clear filters</span>
+    <div class="spacer"></div>
+    <div class="result" id="result"></div>
+  </div>
+  <table class="grid">
+    <colgroup><col style="width:98px"><col><col style="width:98px"><col style="width:110px"><col style="width:102px"><col style="width:122px"></colgroup>
+    <thead><tr><th>Order</th><th>Customer</th><th>City</th><th>Date</th><th class="num">Total (MAD)</th><th>Status</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="table-foot"><span id="range"></span><div class="spacer"></div><span>Filters are remembered on this device</span></div>
+</div>
+
+<script>Acme.shellEnd();</script>
+<script>
+(function () {
+  var KEY = 'acme.orders.filters';
+  var PAGE = 8;
+  var OPTIONS = {
+    status: ['All', 'Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled'],
+    city: ['All', 'Casablanca', 'Rabat', 'Tangier', 'Marrakech']
+  };
+  var statusColor = { Pending: 'grey', Processing: 'blue', Shipped: 'violet', Delivered: 'green', Cancelled: 'red' };
+  var filters = { status: 'All', city: 'All' };
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (saved && OPTIONS.status.indexOf(saved.status) !== -1 && OPTIONS.city.indexOf(saved.city) !== -1) filters = saved;
+  } catch (e) { /* ignore corrupt storage */ }
+
+  document.getElementById('new-order').innerHTML = Acme.icon('plus') + 'New order';
+  var dds = [].slice.call(document.querySelectorAll('.dd'));
+
+  function renderDropdowns() {
+    dds.forEach(function (dd) {
+      var key = dd.dataset.key, val = filters[key];
+      dd.classList.toggle('active', val !== 'All');
+      dd.innerHTML = '<button type="button" class="dd-btn"><span class="k">' + dd.dataset.label + ':</span> <span class="v">' + val +
+        '</span></button><div class="dd-menu" role="listbox">' + OPTIONS[key].map(function (o) {
+          return '<div class="dd-opt' + (o === val ? ' sel' : '') + '" role="option" data-value="' + o + '">' + o + '</div>';
+        }).join('') + '</div>';
+    });
+  }
+
+  function renderRows() {
+    var list = Acme.orders.filter(function (o) {
+      return (filters.status === 'All' || o.status === filters.status) && (filters.city === 'All' || o.city === filters.city);
+    });
+    document.getElementById('rows').innerHTML = list.slice(0, PAGE).map(function (o) {
+      return '<tr><td class="strong">' + o.id + '</td><td>' + Acme.esc(o.customer) + '</td><td>' + o.city + '</td><td class="mono">' +
+        Acme.fmtDate(o.date) + '</td><td class="num">' + Acme.money(o.total) + '</td><td><span class="badge ' +
+        statusColor[o.status] + '">' + o.status + '</span></td></tr>';
+    }).join('') || '<tr><td colspan="6" class="empty">No orders match these filters.</td></tr>';
+    var n = list.length, total = Acme.orders.length;
+    var isFiltered = filters.status !== 'All' || filters.city !== 'All';
+    document.getElementById('count').textContent = n + (n === 1 ? ' order' : ' orders');
+    document.getElementById('result').innerHTML = isFiltered ? '<b>' + n + '</b> of ' + total + ' orders match' : 'All orders';
+    document.getElementById('range').textContent = n ? 'Showing 1–' + Math.min(PAGE, n) + ' of ' + n : 'Nothing to show';
+    document.getElementById('clear').hidden = !isFiltered;
+  }
+
+  function apply() {
+    localStorage.setItem(KEY, JSON.stringify(filters));
+    renderDropdowns();
+    renderRows();
+  }
+
+  document.addEventListener('click', function (e) {
+    var opt = e.target.closest('.dd-opt');
+    var btn = e.target.closest('.dd-btn');
+    if (opt) {
+      filters[opt.closest('.dd').dataset.key] = opt.dataset.value;
+      apply();
+      return;
+    }
+    var openDd = btn && btn.parentNode;
+    var wasOpen = openDd && openDd.classList.contains('open');
+    dds.forEach(function (dd) { dd.classList.remove('open'); });
+    if (openDd && !wasOpen) openDd.classList.add('open');
+  });
+  document.getElementById('clear').addEventListener('click', function () {
+    filters = { status: 'All', city: 'All' };
+    apply();
+  });
+
+  renderDropdowns();
+  renderRows();
+})();
+</script>
+</body>
+</html>

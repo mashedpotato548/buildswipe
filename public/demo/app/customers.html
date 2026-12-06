@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Customers · Acme CRM</title>
+<link rel="stylesheet" href="styles.css">
+<script src="app.js"></script>
+</head>
+<body>
+<script>Acme.shell('customers', ['Workspace', 'Customers']);</script>
+
+<div class="page-head">
+  <h1>Customers</h1>
+  <span class="sub" id="count">128 customers</span>
+  <div class="spacer"></div>
+  <button class="btn" id="export-csv" type="button"></button>
+  <button class="btn primary" type="button" id="new-customer"></button>
+</div>
+
+<div class="card">
+  <div class="toolbar">
+    <div class="search">
+      <span id="search-icon"></span>
+      <input id="search" type="text" placeholder="Search by name, contact or city…" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="spacer"></div>
+    <div class="result" id="result"></div>
+  </div>
+  <table class="grid">
+    <colgroup><col><col style="width:150px"><col style="width:96px"><col style="width:90px"><col style="width:112px"><col style="width:100px"></colgroup>
+    <thead><tr><th>Company</th><th>Contact</th><th>City</th><th>Plan</th><th class="num">Revenue (MAD)</th><th>Status</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="table-foot">
+    <span id="range"></span><div class="spacer"></div>
+    <div class="pager" id="pager"></div>
+  </div>
+</div>
+
+<script>Acme.shellEnd();</script>
+<script>
+(function () {
+  var PAGE = 8;
+  var all = Acme.customers;
+  var filtered = all;
+  var statusColor = { 'Active': 'green', 'Trial': 'blue', 'At risk': 'amber' };
+
+  document.getElementById('export-csv').innerHTML = Acme.icon('download') + 'Export CSV';
+  document.getElementById('new-customer').innerHTML = Acme.icon('plus') + 'New customer';
+  document.getElementById('search-icon').innerHTML = Acme.icon('search');
+
+  function render() {
+    var rows = filtered.slice(0, PAGE).map(function (c) {
+      return '<tr><td class="strong">' + Acme.esc(c.name) + '</td><td>' + Acme.esc(c.contact) + '</td><td>' + Acme.esc(c.city) +
+        '</td><td class="muted">' + c.plan + '</td><td class="num">' + Acme.money(c.revenue, 0) +
+        '</td><td><span class="badge ' + statusColor[c.status] + '">' + c.status + '</span></td></tr>';
+    }).join('');
+    document.getElementById('rows').innerHTML = rows ||
+      '<tr><td colspan="6" class="empty">No customers match your search.</td></tr>';
+    var n = filtered.length;
+    document.getElementById('count').textContent = n + (n === 1 ? ' customer' : ' customers');
+    document.getElementById('result').innerHTML = n === all.length ? 'All customers' : '<b>' + n + '</b> of ' + all.length + ' match';
+    document.getElementById('range').textContent = n ? 'Showing 1–' + Math.min(PAGE, n) + ' of ' + n : 'Nothing to show';
+    var pages = Math.max(1, Math.ceil(n / PAGE));
+    var p = '<span class="off">‹</span><span class="on">1</span>';
+    for (var i = 2; i <= Math.min(pages, 3); i++) p += '<span>' + i + '</span>';
+    if (pages > 4) p += '<span class="off">…</span>';
+    if (pages > 3) p += '<span>' + pages + '</span>';
+    p += '<span' + (pages === 1 ? ' class="off"' : '') + '>›</span>';
+    document.getElementById('pager').innerHTML = p;
+  }
+
+  document.getElementById('search').addEventListener('input', function (e) {
+    var q = e.target.value.trim().toLowerCase();
+    filtered = !q ? all : all.filter(function (c) {
+      return (c.name + ' ' + c.contact + ' ' + c.city).toLowerCase().indexOf(q) !== -1;
+    });
+    render();
+  });
+
+  document.getElementById('export-csv').addEventListener('click', function () {
+    Acme.downloadCsv('customers.csv',
+      ['Customer ID', 'Company', 'Contact', 'City', 'Plan', 'Revenue (MAD)', 'Status'],
+      filtered.map(function (c) { return [c.id, c.name, c.contact, c.city, c.plan, c.revenue, c.status]; }));
+    Acme.toast('customers.csv downloaded · ' + filtered.length + ' rows');
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,232 @@
+{
+  "csv-button": {
+    "video": "/demo/qa/csv-button.mp4",
+    "poster": "/demo/qa/csv-button.jpg",
+    "durationSec": 4.5,
+    "width": 960,
+    "height": 600,
+    "steps": [
+      {
+        "atSec": 0.1,
+        "label": "Open the Customers page"
+      },
+      {
+        "atSec": 1.2,
+        "label": "Find the Export CSV button"
+      },
+      {
+        "atSec": 2.8,
+        "label": "Check the button is visible and enabled"
+      }
+    ]
+  },
+  "csv-download": {
+    "video": "/demo/qa/csv-download.mp4",
+    "poster": "/demo/qa/csv-download.jpg",
+    "durationSec": 4.9,
+    "width": 960,
+    "height": 600,
+    "steps": [
+      {
+        "atSec": 0.1,
+        "label": "Open the Customers page"
+      },
+      {
+        "atSec": 1.1,
+        "label": "Click Export CSV"
+      },
+      {
+        "atSec": 2.9,
+        "label": "Check the file has 128 rows"
+      }
+    ]
+  },
+  "csv-filtered": {
+    "video": "/demo/qa/csv-filtered.mp4",
+    "poster": "/demo/qa/csv-filtered.jpg",
+    "durationSec": 6.8,
+    "width": 960,
+    "height": 600,
+    "steps": [
+      {
+        "atSec": 0.1,
+        "label": "Open the Customers page"
+      },
+      {
+        "atSec": 0.8,
+        "label": "Type \"Casablanca\" in the search box"
+      },
+      {
+        "atSec": 3.3,
+        "label": "Click Export CSV"
+      },
+      {
+        "atSec": 5,
+        "label": "Check the file has 12 rows"
+      }
+    ]
+  },
+  "leads-column": {
+    "video": "/demo/qa/leads-column.mp4",
+    "poster": "/demo/qa/leads-column.jpg",
+    "durationSec": 4.8,
+    "width": 960,
+    "height": 600,
+    "steps": [
+      {
+        "atSec": 0.1,
+        "label": "Open the Leads page"
+      },
+      {
+        "atSec": 1.2,
+        "label": "Find the Last contacted column"
+      },
+      {
+        "atSec": 2.8,
+        "label": "Check every lead shows a date"
+      }
+    ]
+  },
+  "leads-sort": {
+    "video": "/demo/qa/leads-sort.mp4",
+    "poster": "/demo/qa/leads-sort.jpg",
+    "durationSec": 5.3,
+    "width": 960,
+    "height": 600,
+    "steps": [
+      {
+        "atSec": 0.1,
+        "label": "Open the Leads page"
+      },
+      {
+        "atSec": 1.2,
+        "label": "Click the Last contacted header"
+      },
+      {
+        "atSec": 3.1,
+        "label": "Check rows are sorted most recent first"
+      }
+    ]
+  },
+  "quote-discount": {
+    "video": "/demo/qa/quote-discount.mp4",
+    "poster": "/demo/qa/quote-discount.jpg",
+    "durationSec": 5.6,
+    "width": 960,
+    "height": 600,
+    "steps": [
+      {
+        "atSec": 0.1,
+        "label": "Open the New quote form"
+      },
+      {
+        "atSec": 1.1,
+        "label": "Type 10 in Discount (%)"
+      },
+      {
+        "atSec": 3.5,
+        "label": "Check the total is 11,160.00 MAD"
+      }
+    ]
+  },
+  "quote-discount-invalid": {
+    "video": "/demo/qa/quote-discount-invalid.mp4",
+    "poster": "/demo/qa/quote-discount-invalid.jpg",
+    "durationSec": 7,
+    "width": 960,
+    "height": 600,
+    "steps": [
+      {
+        "atSec": 0.1,
+        "label": "Open the New quote form"
+      },
+      {
+        "atSec": 1,
+        "label": "Type 150 in Discount (%)"
+      },
+      {
+        "atSec": 3.5,
+        "label": "Look for a validation error"
+      },
+      {
+        "atSec": 4.7,
+        "label": "Check the total is not negative"
+      }
+    ]
+  },
+  "orders-filter": {
+    "video": "/demo/qa/orders-filter.mp4",
+    "poster": "/demo/qa/orders-filter.jpg",
+    "durationSec": 8.2,
+    "width": 960,
+    "height": 600,
+    "steps": [
+      {
+        "atSec": 0.1,
+        "label": "Open the Orders page"
+      },
+      {
+        "atSec": 0.8,
+        "label": "Filter by status: Shipped"
+      },
+      {
+        "atSec": 3.1,
+        "label": "Filter by city: Rabat"
+      },
+      {
+        "atSec": 5.5,
+        "label": "Reload the page"
+      },
+      {
+        "atSec": 6.3,
+        "label": "Check both filters are still applied"
+      }
+    ]
+  },
+  "login-stuck": {
+    "video": "/demo/qa/login-stuck.mp4",
+    "poster": "/demo/qa/login-stuck.jpg",
+    "durationSec": 8.5,
+    "width": 960,
+    "height": 600,
+    "steps": [
+      {
+        "atSec": 0.1,
+        "label": "Open the login page"
+      },
+      {
+        "atSec": 0.6,
+        "label": "Enter the QA account credentials"
+      },
+      {
+        "atSec": 3.8,
+        "label": "Click Sign in"
+      },
+      {
+        "atSec": 5,
+        "label": "Wait for the dashboard to load"
+      }
+    ]
+  },
+  "invoice-email-fr": {
+    "video": "/demo/qa/invoice-email-fr.mp4",
+    "poster": "/demo/qa/invoice-email-fr.jpg",
+    "durationSec": 5.6,
+    "width": 960,
+    "height": 600,
+    "steps": [
+      {
+        "atSec": 0.1,
+        "label": "Open the invoice email preview"
+      },
+      {
+        "atSec": 1.3,
+        "label": "Switch the language to Français"
+      },
+      {
+        "atSec": 3.2,
+        "label": "Check the email body is in French"
+      }
+    ]
+  }
+}

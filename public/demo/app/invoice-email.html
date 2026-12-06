@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice 2026-0412 · Email preview · Acme CRM</title>
+<link rel="stylesheet" href="styles.css">
+<script src="app.js"></script>
+</head>
+<body>
+<script>Acme.shell('invoices', ['Workspace', 'Invoices', 'INV-2026-0412', 'Email preview']);</script>
+
+<div class="page-head">
+  <h1>Invoice email</h1>
+  <span class="sub">INV-2026-0412 · Anfa Pharma Distribution</span>
+  <div class="spacer"></div>
+  <span class="sub" style="padding:0">Email language</span>
+  <div class="seg" id="lang" role="tablist" aria-label="Email language">
+    <button type="button" data-lang="en" class="on">English</button>
+    <button type="button" data-lang="fr">Français</button>
+  </div>
+</div>
+
+<div class="split">
+  <div class="card left">
+    <div class="mail-head">
+      <div><span class="k" data-t="from"></span><span>Acme Maroc SARL &lt;facturation@acme-maroc.test&gt;</span></div>
+      <div><span class="k" data-t="to"></span><span>Yasmine El Fassi &lt;y.elfassi@anfa-pharma.test&gt;</span></div>
+      <div><span class="k" data-t="subjectLabel"></span><span class="subject" data-t="subject"></span></div>
+    </div>
+    <div class="mail-body" id="mail-body" lang="en"></div>
+  </div>
+  <div class="card right">
+    <h3>Invoice details</h3>
+    <div class="kv"><span>Number</span><span>2026-0412</span></div>
+    <div class="kv"><span>Customer</span><span>Anfa Pharma</span></div>
+    <div class="kv"><span>Issued</span><span>Dec 1, 2026</span></div>
+    <div class="kv"><span>Due</span><span>Dec 31, 2026</span></div>
+    <div class="kv"><span>Amount due</span><span>14,880.00 MAD</span></div>
+    <button class="btn primary" type="button" id="send"></button>
+  </div>
+</div>
+
+<script>Acme.shellEnd();</script>
+<script>
+(function () {
+  var T = {
+    en: {
+      from: 'From', to: 'To', subjectLabel: 'Subject',
+      subject: 'Your invoice no. 2026-0412 — Acme Maroc',
+      attachment: 'invoice-2026-0412.pdf',
+      body: [
+        'Hello Yasmine, please find attached your invoice no. 2026-0412 for a total of 14,880.00 MAD.',
+        'Payment is due by 31 December 2026, by bank transfer to the account shown on the invoice.',
+        'If you have any questions about this invoice, simply reply to this email.'
+      ],
+      sig: 'Kind regards,<br>Salma Bennani — Acme Maroc'
+    },
+    fr: {
+      from: 'De', to: 'À', subjectLabel: 'Objet',
+      subject: 'Votre facture n° 2026-0412 — Acme Maroc',
+      attachment: 'facture-2026-0412.pdf',
+      body: [
+        'Bonjour Yasmine, veuillez trouver ci-joint votre facture n° 2026-0412 d’un montant total de 14 880,00 MAD.',
+        'Le règlement est attendu avant le 31 décembre 2026, par virement bancaire sur le compte indiqué sur la facture.',
+        'Pour toute question concernant cette facture, il vous suffit de répondre à cet e-mail.'
+      ],
+      sig: 'Cordialement,<br>Salma Bennani — Acme Maroc'
+    }
+  };
+  document.getElementById('send').innerHTML = Acme.icon('send') + 'Send email';
+
+  function render(lang, animate) {
+    var t = T[lang];
+    [].forEach.call(document.querySelectorAll('[data-t]'), function (el) { el.textContent = t[el.dataset.t]; });
+    var body = document.getElementById('mail-body');
+    body.lang = lang;
+    body.innerHTML = t.body.slice(0, 1).map(function (p) { return '<p>' + p + '</p>'; }).join('') +
+      '<div class="attach">' + Acme.icon('pdf') + '<span>' + t.attachment + '</span><small>84 KB</small></div>' +
+      t.body.slice(1).map(function (p) { return '<p>' + p + '</p>'; }).join('') +
+      '<p class="sig">' + t.sig + '</p>';
+    if (animate) { body.classList.remove('swap'); void body.offsetWidth; body.classList.add('swap'); }
+    [].forEach.call(document.querySelectorAll('#lang button'), function (b) {
+      b.classList.toggle('on', b.dataset.lang === lang);
+      b.setAttribute('aria-selected', b.dataset.lang === lang);
+    });
+  }
+
+  document.getElementById('lang').addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (b) render(b.dataset.lang, true);
+  });
+  render('en', false);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Acme CRM</title>
+<link rel="stylesheet" href="styles.css">
+<script src="app.js"></script>
+</head>
+<body>
+<div class="loadbar"></div>
+<div class="login">
+  <aside class="login-side">
+    <div class="brand"><div class="brand-mark">A</div>Acme CRM</div>
+    <h2>Every customer, lead and order in one place.</h2>
+    <p>Sales teams across Morocco use Acme CRM to follow up faster and close the month without spreadsheets.</p>
+    <div class="stats">
+      <div><b>1,200+</b>sales teams</div>
+      <div><b>14</b>cities</div>
+      <div><b>99.9%</b>uptime</div>
+    </div>
+  </aside>
+  <main class="login-main">
+    <form class="card login-card" id="login-form" novalidate>
+      <h1>Sign in</h1>
+      <p class="lead">Welcome back. Enter your work account.</p>
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" type="email" placeholder="you@company.ma" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" type="password" placeholder="••••••••" autocomplete="off">
+      </div>
+      <div class="row">
+        <span class="check"><i id="remember"></i>Remember me</span>
+        <a href="#">Forgot password?</a>
+      </div>
+      <button class="btn primary" id="sign-in" type="submit">Sign in</button>
+      <div class="foot">Need an account? Ask your workspace admin.</div>
+    </form>
+  </main>
+</div>
+<script>
+(function () {
+  document.getElementById('remember').innerHTML = Acme.icon('check', '#fff');
+  var form = document.getElementById('login-form');
+  var btn = document.getElementById('sign-in');
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (btn.classList.contains('loading')) return;
+    btn.classList.add('loading');
+    btn.setAttribute('aria-busy', 'true');
+    btn.innerHTML = '<span class="spinner"></span>Signing in…';
+    // NOTE: the session request never resolves, so the button spins forever.
+  });
+})();
+</script>
+</body>
+</html>

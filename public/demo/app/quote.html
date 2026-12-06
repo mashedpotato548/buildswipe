@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New quote · Acme CRM</title>
+<link rel="stylesheet" href="styles.css">
+<script src="app.js"></script>
+</head>
+<body>
+<script>Acme.shell('quotes', ['Workspace', 'Quotes', 'New quote']);</script>
+
+<div class="page-head">
+  <h1>New quote</h1>
+  <span class="sub">Q-2026-0187 · Draft</span>
+  <div class="spacer"></div>
+  <button class="btn" type="button">Save draft</button>
+  <button class="btn primary" type="button" id="send-quote"></button>
+</div>
+
+<div class="card">
+  <div class="form-row">
+    <div class="field"><label>Customer</label><div class="fake-select">Anfa Pharma Distribution — Casablanca</div></div>
+    <div class="field" style="flex:0 0 170px"><label>Valid until</label><div class="fake-select">Jan 5, 2027</div></div>
+    <div class="field" style="flex:0 0 130px"><label>Currency</label><div class="fake-select">MAD</div></div>
+  </div>
+  <table class="grid">
+    <colgroup><col style="width:50%"><col style="width:12%"><col style="width:19%"><col style="width:19%"></colgroup>
+    <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Unit price (MAD)</th><th class="num">Amount (MAD)</th></tr></thead>
+    <tbody id="lines"></tbody>
+  </table>
+</div>
+
+<div class="quote-bottom">
+  <div class="card notes">
+    <div class="field">
+      <label>Notes for the customer</label>
+      <div class="box">Prices exclude VAT. Payment within 30 days of invoice.<br>On-site training delivered at your Casablanca office.</div>
+    </div>
+  </div>
+  <div class="card summary">
+    <div class="disc">
+      <div class="field" style="flex:none">
+        <label for="discount">Discount (%)</label>
+        <input id="discount" type="text" inputmode="decimal" placeholder="0" autocomplete="off">
+      </div>
+      <div class="hint">Applied to the subtotal</div>
+    </div>
+    <div class="sum-line"><span>Subtotal</span><span id="subtotal"></span></div>
+    <div class="sum-line"><span id="disc-label">Discount (0%)</span><span id="disc-amt"></span></div>
+    <div class="sum-line total"><span>Total</span><span class="amt" id="total"></span></div>
+  </div>
+</div>
+
+<script>Acme.shellEnd();</script>
+<script>
+(function () {
+  var items = [
+    { name: 'CRM Pro licence — annual, per seat', qty: 10, price: 720 },
+    { name: 'Onboarding & data migration', qty: 1, price: 3200 },
+    { name: 'On-site training day', qty: 2, price: 1000 }
+  ];
+  document.getElementById('send-quote').innerHTML = Acme.icon('send') + 'Send quote';
+  document.getElementById('lines').innerHTML = items.map(function (i) {
+    return '<tr><td class="strong">' + Acme.esc(i.name) + '</td><td class="num">' + i.qty + '</td><td class="num">' +
+      Acme.money(i.price) + '</td><td class="num">' + Acme.money(i.qty * i.price) + '</td></tr>';
+  }).join('');
+  var subtotal = items.reduce(function (s, i) { return s + i.qty * i.price; }, 0);
+
+  function recalc(animate) {
+    var pct = parseFloat(document.getElementById('discount').value.replace(',', '.'));
+    if (isNaN(pct)) pct = 0;
+    // NOTE: the percentage is not range-checked, so anything above 100 produces a negative total.
+    var disc = subtotal * pct / 100;
+    document.getElementById('subtotal').textContent = Acme.money(subtotal) + ' MAD';
+    document.getElementById('disc-label').textContent = 'Discount (' + pct + '%)';
+    document.getElementById('disc-amt').textContent = Acme.money(disc ? -disc : 0) + ' MAD';
+    var total = document.getElementById('total');
+    total.textContent = Acme.money(subtotal - disc) + ' MAD';
+    if (animate) { total.classList.remove('bump'); void total.offsetWidth; total.classList.add('bump'); }
+  }
+
+  var input = document.getElementById('discount');
+  input.addEventListener('input', function () { recalc(true); });
+  recalc(false);
+})();
+</script>
+</body>
+</html>

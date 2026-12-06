@@ -1,0 +1,202 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens (PROMPT_MVP §5.2). Values mirror src/design/tokens.ts —
+ * tests/unit/tokens.test.ts fails if they drift.
+ *
+ * Light is the default. Dark follows the system automatically.
+ * `data-theme` forces a theme on a subtree (used by /design to show both).
+ */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #fafaf9;
+  --surface: #ffffff;
+  --line: #e7e5e4;
+  --text: #0c0a09;
+  --muted: #78716c;
+  --positive: #15803d;
+  --negative: #b91c1c;
+  --caution: #a16207;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0c0a09;
+    --surface: #171514;
+    --line: #292524;
+    --text: #fafaf9;
+    --muted: #a8a29e;
+    --positive: #4ade80;
+    --negative: #f87171;
+    --caution: #facc15;
+  }
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0c0a09;
+  --surface: #171514;
+  --line: #292524;
+  --text: #fafaf9;
+  --muted: #a8a29e;
+  --positive: #4ade80;
+  --negative: #f87171;
+  --caution: #facc15;
+}
+
+/*
+ * Tailwind theme. Every default scale is cleared so that only the tokens
+ * exist: an off-system colour, size, weight, radius or shadow simply has no
+ * utility class.
+ */
+@theme inline {
+  --color-*: initial;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --color-caution: var(--caution);
+  --color-transparent: transparent;
+  /* Veil behind a sheet. Black in both themes; only ever used with opacity. */
+  --color-scrim: #000000;
+
+  --font-*: initial;
+  --font-sans:
+    var(--font-instrument-sans), ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, sans-serif;
+  --font-mono:
+    var(--font-jetbrains-mono), ui-monospace, "SF Mono", Menlo, Consolas,
+    monospace;
+}
+
+@theme {
+  /* Four sizes. */
+  --text-*: initial;
+  --text-small: 13px;
+  --text-small--line-height: 20px;
+  --text-body: 15px;
+  --text-body--line-height: 24px;
+  --text-title: 20px;
+  --text-title--line-height: 28px;
+  --text-display: 28px;
+  --text-display--line-height: 36px;
+
+  /* Two weights. */
+  --font-weight-*: initial;
+  --font-weight-normal: 400;
+  --font-weight-semibold: 600;
+
+  /* One radius. */
+  --radius-*: initial;
+  --radius-base: 12px;
+
+  /* Widths. `max-w-card` is the card, sheets and reading column. */
+  --container-*: initial;
+  --container-card: 448px;
+  --container-player: 720px;
+  --container-page: 1120px;
+
+  /* 8 px grid: `p-1` = 8 px, `p-2` = 16 px, `p-0.5` = 4 px half-step. */
+  --spacing: 8px;
+
+  /* No shadows, except the one under the card being dragged. */
+  --shadow-*: initial;
+  --shadow-drag: 0 16px 40px -12px rgb(0 0 0 / 0.28);
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --blur-*: initial;
+
+  --tracking-*: initial;
+  --leading-*: initial;
+
+  --ease-*: initial;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --animate-*: initial;
+  --animate-pulse: pulse 1.6s ease-in-out infinite;
+
+  @keyframes pulse {
+    50% {
+      opacity: 0.45;
+    }
+  }
+}
+
+@layer base {
+  html {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 24px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background: var(--bg);
+  }
+
+  /* Hairline borders use the `line` token unless stated otherwise. */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--line);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--text);
+    color: var(--bg);
+  }
+
+  button,
+  [role="button"],
+  a {
+    touch-action: manipulation;
+  }
+}
+
+/* Short screens (small phones in landscape or with a tall browser bar). */
+@custom-variant short (@media (max-height: 700px));
+
+@custom-variant fullscreen (&:fullscreen);
+
+/* Lucide icons: 1.5 stroke everywhere. */
+.lucide {
+  stroke-width: 1.5;
+}
+
+/*
+ * Deck screen: the page itself never scrolls or rubber-bands, so a vertical
+ * swipe on a card can't be stolen by the browser (pull-to-refresh, overscroll
+ * navigation).
+ */
+html:has([data-deck-root]),
+html:has([data-deck-root]) body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
