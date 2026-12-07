@@ -96,3 +96,50 @@ Pour reprendre après une interruption : lire `CLAUDE.md`, puis la dernière ent
 - Chromium sans écran répond « denied » aux demandes de notification : les tests simulent la permission et l'abonnement.
 - Fuseau `Africa/Casablanca` : décalage variable selon la version des données de fuseaux ; les tests utilisent `Europe/Paris`.
 - Les variables d'environnement exportées dans une commande ne survivent pas à la suivante : les passer sur la même ligne.
+
+## Session 3 — 7 décembre 2026 (étape 3)
+
+### État
+
+- Le fondateur a décidé de faire **toutes ses tâches manuelles à la fin** (voir `DECISIONS.md` §1 bis). Les étapes s'enchaînent donc sans attendre ; la liste de ses tâches est dans `COMPTES.md`, section « Vos tâches, dans l'ordre ».
+- **Étape 3 : construite et testée ici contre un faux GitHub. Rien n'a encore tourné sur le vrai GitHub.**
+
+### Ce qui existe
+
+- **Créer la GitHub App en un clic** depuis `/setup` (bouton « Create the GitHub App »), plus la fabrication de `APP_SECRET` et des clés de notification (« Generate keys »).
+- **Connexion d'un dépôt** (`/w/<espace>/repos`, Admin seulement) : « Connect GitHub » → GitHub confirme quels dépôts l'Admin administre → il choisit → liste de contrôle du dépôt, relue chez GitHub toutes les 5 secondes : App installée, fichiers de workflow (bouton « Propose setup » qui ouvre une pull request, à fusionner par un humain), secret Claude, aperçu (étape 4), branche protégée (conseil).
+- **« Connect Claude »** (`/w/<espace>/claude`, Admin et Requester) : guide en 5 pas, un seul champ (le **nom** du secret), bouton « Run a test » vert ou rouge avec la raison.
+- **Webhooks GitHub** (`/api/webhooks/github`) : signature vérifiée, une seule application par livraison ; App désinstallée ou dépôt retiré → dépôt déconnecté.
+- Modèles des deux fichiers de workflow, version 1 : seul le mode « test » existe ; les modes « build » et « QA » arrivent aux étapes 5 et 6.
+- **Application de démonstration** dans `demo-repo/` : « Atlas Trading », suivi de commandes (connexion par e-mail factice, 40 commandes d'exemple, filtres, fiche commande, clients, base PostgreSQL, tests).
+- Base : 4 nouvelles tables (`repos`, `github_repo_grants`, `claude_links`, `webhook_deliveries`) et le réglage `credential_mode`.
+
+### Vérifié ici
+
+- `npm run check` vert : typage, lint, 198 tests unitaires, 180 tests de bout en bout (téléphone + ordinateur ; 4 ignorés comme avant).
+- Tests de bout en bout sur la version de production, téléphone et ordinateur, avec un faux GitHub qui refuse les appels faits avec trop peu de permissions : parcours complet de connexion, pull request de mise en place puis fusion, test Claude vert, rouge « secret absent », rouge « jeton refusé », rouge « fichiers absents » ; refus sur GitHub ; App installée nulle part ; adresse de retour falsifiée ; dépôt déjà pris par un autre espace ; désinstallation.
+- Isolation : une autre entreprise reçoit « introuvable » sur chaque route et chaque page d'un dépôt qui n'est pas le sien. Rôles : seul l'Admin connecte et configure ; un Validator n'a pas de lien Claude.
+- Jeton Claude : refusé dans le champ « nom du secret », sur chaque nouvelle route, dans l'adresse de retour de GitHub ; un jeton écrit dans une pull request et reçu par webhook n'atteint aucune table.
+- Création de la GitHub App essayée sur une copie de l'application sans aucun réglage (comme au premier jour).
+- Captures d'écran des nouveaux écrans regardées (clair, sombre, téléphone, ordinateur).
+- Application de démonstration : construite, lancée avec une base, tests passés, captures regardées (par un agent auxiliaire, captures relues par moi).
+
+### À vérifier avec les vrais comptes (rien de ceci n'a tourné en vrai)
+
+1. La page de création de l'App chez GitHub accepte notre description telle quelle (noms des permissions, adresses).
+2. Le retour après installation ramène bien l'Admin sur notre écran avec un code (option « demander l'autorisation à l'installation »).
+3. **La lecture du secret par son nom** dans le workflow (`secrets[inputs.claude_secret]`) : non écrite dans la documentation GitHub. Repli noté dans `PLUS_TARD.md`.
+4. Une vraie exécution de `anthropics/claude-code-action` avec un vrai jeton d'abonnement, et les noms exacts des étapes que GitHub renvoie (nous reconnaissons l'échec par le nom de l'étape).
+5. La réception des vrais webhooks par l'application en ligne.
+6. La CI de l'application de démonstration (`demo-repo/.github/workflows/ci.yml`, jamais exécutée).
+
+### Prochaine étape
+
+Étape 4 : configuration de l'aperçu (formulaire, valeurs de test chiffrées) et sandbox E2B avec « Test preview » sur l'application de démonstration. Relire d'abord la documentation d'E2B par une session fille (elle n'est pas lisible d'ici).
+
+### Pièges rencontrés
+
+- La session ne peut pas créer de dépôt GitHub : l'application de démonstration vit dans `demo-repo/`, exclue du typage, du lint et des tests de l'application principale.
+- `/setup` était figée à la construction : elle lit maintenant ses réglages à chaque visite (`await connection()`).
+- Dans les tests, `toHaveAttribute` passe sur un contenu déjà reçu mais pas encore affiché : pour une capture d'écran, attendre `toBeVisible`.
+- Une page qui lit `process.env` ailleurs que dans `src/server/env.ts` est une erreur de convention : tout passe par ce fichier (`githubUrls()` pour les adresses de GitHub).

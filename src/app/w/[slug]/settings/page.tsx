@@ -5,6 +5,7 @@ import { buttonClass } from "@/components/ui/button";
 import { NotificationSettings } from "@/features/notifications/notification-settings";
 import { PageFrame, PageLoading, Rows, Section } from "@/features/shell/page-frame";
 import { SignOutButton } from "@/features/shell/sign-out";
+import { can } from "@/features/access/roles";
 import { m } from "@/i18n";
 import { authMode, vapidKeys } from "@/server/env";
 import { requireWorkspace } from "@/server/page";
@@ -23,6 +24,35 @@ async function Settings({ params }: { params: Promise<{ slug: string }> }) {
         vapidPublicKey={vapidKeys()?.publicKey ?? null}
         initial={{ push: prefs.push, quietStart: prefs.quietStart, quietEnd: prefs.quietEnd, timeZone: prefs.timeZone }}
       />
+
+      {can(scope.role, "workspace.configure") || can(scope.role, "request.create") ? (
+        <Section title={m.settings.workspace.title}>
+          <Rows data-testid="workspace-setup">
+            {can(scope.role, "workspace.configure") ? (
+              <li className="flex items-center gap-1.5 p-1.5">
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold">{m.settings.workspace.repos}</p>
+                  <p className="text-small text-muted">{m.settings.workspace.reposBody}</p>
+                </div>
+                <Link href={`/w/${scope.orgSlug}/repos`} className={buttonClass("secondary", "sm")} data-testid="open-repos">
+                  {m.settings.workspace.open}
+                </Link>
+              </li>
+            ) : null}
+            {can(scope.role, "request.create") ? (
+              <li className="flex items-center gap-1.5 p-1.5">
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold">{m.settings.workspace.claude}</p>
+                  <p className="text-small text-muted">{m.settings.workspace.claudeBody}</p>
+                </div>
+                <Link href={`/w/${scope.orgSlug}/claude`} className={buttonClass("secondary", "sm")} data-testid="open-claude">
+                  {m.settings.workspace.open}
+                </Link>
+              </li>
+            ) : null}
+          </Rows>
+        </Section>
+      ) : null}
 
       <Section title={m.settings.account.workspaces}>
         <Rows data-testid="workspaces">

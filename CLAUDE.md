@@ -52,19 +52,27 @@ Next.js 16.5 (App Router, Cache Components on, Turbopack) · React 19.3 ·
 TypeScript strict · Tailwind CSS 4.3 · Base UI 1.9 (the primitives under
 shadcn/ui) · Motion 15 · lucide-react · Clerk 7 (identity only, Development
 instance) · Postgres on Neon through `pg` · Drizzle ORM 0.45 · zod ·
-`web-push` with our own VAPID keys · Vitest 5 · Playwright 1.63 (pinned to the
-browser installed in the cloud sessions).
+`web-push` with our own VAPID keys · our own GitHub App through a small
+fetch client (no Octokit) · Vitest 5 · Playwright 1.63 (pinned to the browser
+installed in the cloud sessions).
 
-Not yet wired (later steps): GitHub App, E2B, Vercel Blob, Anthropic API,
-Resend.
+Not yet wired (later steps): E2B, Vercel Blob, Anthropic API, Resend.
+
+The founder does every manual task (accounts, keys, GitHub clicks) at the END
+of development: build each step against the stand-ins in `tests/support`,
+never wait for them, and keep "verified here" apart from "to verify with real
+accounts" in `docs/JOURNAL.md`. Their ordered task list is in
+`docs/COMPTES.md`.
 
 ## Layout
 
 ```
 src/app/                 routes
   sample, design, setup  public: sample deck, design system, setup checklist
+                         (makes the keys, creates the GitHub App)
   welcome, sign-in/up    signed-in entry, Clerk pages
-  w/[slug]/…             a workspace: deck, requests, team, settings
+  w/[slug]/…             a workspace: deck, requests, team, settings,
+                         repos (connect + checklist), claude (Connect Claude)
   api/…                  every handler is built with route() from server/http
 src/proxy.ts             Clerk middleware (only when its keys exist)
 src/design/tokens.ts     design tokens — single source of truth
@@ -76,6 +84,11 @@ src/features/demo/       sample cards and recordings
 src/features/access/     roles, permissions, input cleaning (pure)
 src/features/team/       team and welcome screens
 src/features/notifications/  push planning (pure), settings screen, VAPID
+src/features/github/     pure: workflow file templates, secret names,
+                         checklist, reading a run, App manifest
+src/features/repos/      repositories list and connection checklist
+src/features/claude/     the "Connect Claude" guide
+src/features/setup/      key generator, GitHub App creation
 src/features/shell/      app bar, page frame, pending badge
 src/i18n/                every user-facing string (English; FR/AR later)
 src/lib/security/        guards (Claude credential detector)
@@ -84,11 +97,17 @@ src/server/              server only
   auth/                  session: Clerk, or signed test cookie (never hosted)
   tenant.ts              Scope: the only way to reach workspace data
   http.ts, http-core.ts  route(): origin, size, credential guard, auth, zod
-  services/              orgs, members, invitations, push, notify, audit
+  secrets.ts             APP_SECRET → one derived key per purpose; signed tokens
+  github/                GitHub client, webhook signature, manifest conversion
+  services/              orgs, members, invitations, push, notify, audit,
+                         repos, github-connect, github-webhooks, claude-links
   db/                    Drizzle schema and client
 drizzle/                 versioned SQL migrations
 public/sw.js             service worker (push only)
 tests/unit, tests/e2e    tests
+tests/support/           test database, stand-in GitHub (fake-github.mjs)
+demo-repo/               the demo customer app ("Atlas Trading"); a separate
+                         project, to be pushed to its own repository later
 docs/                    brief, decisions, journal, accounts, later ideas
 ```
 
@@ -110,6 +129,28 @@ docs/                    brief, decisions, journal, accounts, later ideas
   are ignored whenever `VERCEL` is set. Keep it that way.
 - `web-push` must be imported as `import * as webpush` (no default export
   under ESM).
+- Environment variables are read in `src/server/env.ts` only.
+
+## GitHub rules — enforced by tests
+
+- Never trust an id found in a URL (`installation_id` can be forged). A
+  repository is connected only from the list GitHub returned for the signed-in
+  Admin (`github_repo_grants`, 15 minutes).
+- Every installation token is asked for ONE repository and only the
+  permissions of the operation. No GitHub token is stored or logged.
+- The App's permissions live in `src/features/github/manifest.ts` and must
+  match the table in `docs/DECISIONS.md` §4 (a test compares them). Never add
+  `secrets` or `administration`.
+- Workflow files are rendered by `src/features/github/workflows.ts`. Changing
+  them means bumping `WORKFLOW_VERSION`; customers get the update by pull
+  request, which a human merges.
+- We store the NAME of a Claude secret (`CLAUDE_TOKEN_…`), never a value.
+- Webhooks: signature over the raw body before parsing; idempotent by
+  delivery id; store ids and numbers only, never free text from a payload.
+- `GITHUB_API_URL` / `GITHUB_WEB_URL` (the stand-in GitHub) are ignored
+  whenever `VERCEL` is set.
+- End-to-end tests start two apps: the configured one (port 3210) and one
+  with nothing configured (port 3211, `tests/e2e/setup.spec.ts`).
 
 ## Design rules (brief §5.2) — enforced by tests
 

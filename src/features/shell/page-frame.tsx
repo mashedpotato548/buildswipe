@@ -8,16 +8,21 @@ export function PageFrame({
   action,
   children,
   className,
+  mono = false,
 }: {
   title: string;
   action?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** For a title that is a name from GitHub (owner/repository). */
+  mono?: boolean;
 }) {
   return (
     <main className={cn("mx-auto flex w-full max-w-player flex-col gap-3 px-2 pb-6 pt-2", className)}>
       <div className="flex min-h-6 items-center gap-2">
-        <h1 className="min-w-0 flex-1 text-display font-semibold">{title}</h1>
+        <h1 className={cn("min-w-0 flex-1 font-semibold", mono ? "break-all font-mono text-title" : "text-display")}>
+          {title}
+        </h1>
         {action}
       </div>
       {children}

@@ -7,7 +7,12 @@ export type AuditAction =
   | "invitation.revoked"
   | "member.joined"
   | "member.roleChanged"
-  | "member.removed";
+  | "member.removed"
+  | "repo.connected"
+  | "repo.disconnected"
+  | "repo.setupProposed"
+  | "claude.secretNamed"
+  | "claude.tested";
 
 /** Appends one line to the workspace's audit log. Rows are never updated or deleted by the app. */
 export async function recordAudit(

@@ -1,9 +1,11 @@
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { defineConfig, devices } from "@playwright/test";
 import * as webpush from "web-push";
 
 const PORT = 3210;
+const BARE_PORT = 3211;
 const DB_PORT = 54329;
+const GITHUB_PORT = 54330;
 
 /**
  * Signs the test sessions (tests/e2e/support/session.ts). Random per run
@@ -12,6 +14,29 @@ const DB_PORT = 54329;
 process.env.E2E_AUTH_SECRET ??= randomBytes(32).toString("hex");
 
 const vapid = webpush.generateVAPIDKeys();
+
+/**
+ * A stand-in GitHub (tests/e2e/support/github-server.mjs) and a throwaway
+ * GitHub App identity. The webhook secret is shared with the tests, which
+ * sign the deliveries they send, exactly as GitHub would.
+ */
+process.env.GITHUB_WEBHOOK_SECRET ??= randomBytes(24).toString("hex");
+process.env.E2E_GITHUB_URL = `http://127.0.0.1:${GITHUB_PORT}`;
+process.env.E2E_BARE_URL = `http://localhost:${BARE_PORT}`;
+const githubKeys = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: "spki", format: "pem" },
+  privateKeyEncoding: { type: "pkcs1", format: "pem" },
+});
+const githubIdentity = {
+  GITHUB_APP_SLUG: "buildswipe-e2e",
+  GITHUB_APP_CLIENT_ID: "Iv23liE2ECLIENT",
+  GITHUB_APP_CLIENT_SECRET: randomBytes(16).toString("hex"),
+};
+const githubLocation = {
+  GITHUB_API_URL: process.env.E2E_GITHUB_URL,
+  GITHUB_WEB_URL: process.env.E2E_GITHUB_URL,
+};
 
 const appEnv = {
   DATABASE_URL: `postgres://postgres@127.0.0.1:${DB_PORT}/postgres`,
@@ -23,6 +48,12 @@ const appEnv = {
   NEXT_PUBLIC_VAPID_PUBLIC_KEY: vapid.publicKey,
   VAPID_PRIVATE_KEY: vapid.privateKey,
   PUSH_TRANSPORT: "stub",
+  APP_SECRET: randomBytes(32).toString("base64url"),
+  GITHUB_APP_ID: "424242",
+  GITHUB_APP_PRIVATE_KEY: githubKeys.privateKey,
+  GITHUB_WEBHOOK_SECRET: process.env.GITHUB_WEBHOOK_SECRET,
+  ...githubIdentity,
+  ...githubLocation,
 };
 
 /**
@@ -53,11 +84,28 @@ export default defineConfig({
       timeout: 60_000,
     },
     {
+      command: "node tests/e2e/support/github-server.mjs",
+      url: `${process.env.E2E_GITHUB_URL}/__health`,
+      env: { E2E_GITHUB_PORT: String(GITHUB_PORT), E2E_GITHUB_PUBLIC_KEY: githubKeys.publicKey, ...githubIdentity },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
       command: `npm run build && npm run start -- -p ${PORT}`,
       url: `http://localhost:${PORT}/sample`,
       env: appEnv,
       reuseExistingServer: false,
       timeout: 240_000,
+    },
+    {
+      // The same build with nothing configured, as on the day of the first deployment:
+      // the front door, the setup checklist and the creation of the GitHub App.
+      command: `npm run start -- -p ${BARE_PORT}`,
+      url: `http://localhost:${BARE_PORT}/sample`,
+      // Nothing of this run's test identity may leak into it.
+      env: { ...githubLocation, E2E_AUTH_SECRET: "", GITHUB_WEBHOOK_SECRET: "" },
+      reuseExistingServer: false,
+      timeout: 60_000,
     },
   ],
 });

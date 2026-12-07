@@ -105,8 +105,20 @@ test.describe("permissions are decided by the server", () => {
       request.post("/api/invitations/00000000-0000-4000-8000-000000000000/accept"),
       request.put("/api/me/notifications", { data: { push: true, quietStart: null, quietEnd: null, timeZone: "UTC" } }),
       request.post("/api/me/push-test"),
+      request.post("/api/w/acme/github/connect"),
+      request.post("/api/w/acme/repos", { data: { grantId: "00000000-0000-4000-8000-000000000000" } }),
+      request.get("/api/w/acme/repos/00000000-0000-4000-8000-000000000000"),
+      request.delete("/api/w/acme/repos/00000000-0000-4000-8000-000000000000"),
+      request.post("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/setup"),
+      request.get("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/claude"),
+      request.put("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/claude", { data: { secretName: "CLAUDE_TOKEN_X" } }),
+      request.post("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/claude/test"),
     ];
     for (const response of await Promise.all(calls)) expect(response.status(), response.url()).toBe(401);
+    // The return from GitHub is a navigation: signed out, it leads to the sign-in page and does nothing.
+    const back = await request.get("/api/github/callback?code=abcdefghijklmnop", { maxRedirects: 0 });
+    expect(back.status()).toBe(303);
+    expect(new URL(back.headers().location!).pathname).toBe("/sign-in");
   });
 
   test("a forged or tampered session is a signed-out visitor", async ({ request }) => {
@@ -162,10 +174,17 @@ test.describe("no Claude credential passes through the app (PROMPT_MVP §5.1, §
       ["post", "/api/me/push-subscriptions"],
       ["delete", "/api/me/push-subscriptions"],
       ["post", "/api/me/push-test"],
+      ["post", `/api/w/${slug}/github/connect`],
+      ["post", `/api/w/${slug}/repos`],
+      ["delete", `/api/w/${slug}/repos/${id}`],
+      ["post", `/api/w/${slug}/repos/${id}/setup`],
+      ["put", `/api/w/${slug}/repos/${id}/claude`],
+      ["post", `/api/w/${slug}/repos/${id}/claude/test`],
+      ["post", "/api/setup/github-app"],
     ];
     for (const [method, path] of targets) {
       // In a field the route knows, and hidden deep in one it does not.
-      for (const data of [{ name: token, email: token, endpoint: token }, { note: { deep: [`key: ${token}`] } }]) {
+      for (const data of [{ name: token, email: token, endpoint: token, secretName: token, code: token }, { note: { deep: [`key: ${token}`] } }]) {
         const response = await request[method](path, { data, ...as(admin) });
         expect(response.status(), `${method} ${path}`).toBe(422);
         expect(await response.json()).toEqual({ error: "credentialRejected" });
@@ -173,6 +192,20 @@ test.describe("no Claude credential passes through the app (PROMPT_MVP §5.1, §
       // Signed out, the answer is the same: the value is refused before anything else.
       expect((await request[method](path, { data: { name: token } })).status(), `${method} ${path}`).toBe(422);
     }
+  });
+
+  test("the two doors that are not forms let no token in either", async ({ request }) => {
+    const admin = person("admin");
+    // The return from GitHub: a token in the address is dropped before anything is read.
+    const back = await request.get(`/api/github/callback?code=${token}&state=${token}`, { maxRedirects: 0, ...as(admin) });
+    expect(back.status()).toBe(303);
+    expect(back.headers().location).not.toContain("sk-ant");
+    // GitHub's webhooks: without GitHub's signature nothing is read at all.
+    const hook = await request.post("/api/webhooks/github", {
+      data: { action: "opened", pull_request: { body: token } },
+      headers: { "x-github-event": "pull_request", "x-github-delivery": "forged-1" },
+    });
+    expect(hook.status()).toBe(401);
   });
 
   test("the workspace name field refuses a token in the interface too", async ({ page, context, baseURL }) => {

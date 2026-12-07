@@ -16,17 +16,32 @@ function routeFiles(dir: string): string[] {
   });
 }
 
+/**
+ * The one door that is not a browser route. GitHub's webhooks carry no
+ * session and cannot be refused for their content (GitHub would redeliver
+ * for ever): the signature is checked before a byte is parsed, and nothing
+ * free-form from a payload is stored (tests/unit/server/github.test.ts).
+ */
+const SIGNED_BY_SENDER = new Set(["src/app/api/webhooks/github/route.ts"]);
+
 describe("every API route goes through the guards", () => {
   const files = routeFiles("src/app/api");
 
   it("finds the routes", () => {
-    expect(files.length).toBeGreaterThanOrEqual(9);
+    expect(files.length).toBeGreaterThanOrEqual(18);
   });
 
   it.each(files)("%s", (file) => {
     const source = readFileSync(file, "utf8");
+    if (SIGNED_BY_SENDER.has(file)) {
+      const signature = source.indexOf("isValidSignature(");
+      expect(signature).toBeGreaterThan(-1);
+      expect(signature, "the signature is checked before the body is parsed").toBeLessThan(source.indexOf("JSON.parse("));
+      return;
+    }
     const usesWrapper = /from "@\/server\/http"/.test(source) && /=\s*route[<(]/.test(source);
-    const guardsItself = source.includes("containsClaudeCredential(");
+    // readJsonBody() is the guard the wrapper itself uses (src/server/http-core.ts).
+    const guardsItself = source.includes("containsClaudeCredential(") || source.includes("readJsonBody(");
     expect(usesWrapper || guardsItself).toBe(true);
     // Each exported handler is built by the wrapper (or is the one sample route that guards itself).
     const handlers = [...source.matchAll(/export (?:const|async function) (GET|POST|PUT|PATCH|DELETE)\b([^\n]*)/g)];

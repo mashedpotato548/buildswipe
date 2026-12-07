@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   index,
   integer,
@@ -23,6 +24,14 @@ const createdAt = () => timestamp("created_at", { withTimezone: true }).defaultN
 
 export const roleEnum = pgEnum("role", ["admin", "validator", "requester"]);
 
+/**
+ * How the agents authenticate with Claude in a workspace's repositories
+ * (PROMPT_MVP §5.1): each Requester's own subscription token, kept as a
+ * GitHub Actions secret, or one API key secret owned by the customer. Either
+ * way the value lives in GitHub and never comes near this database.
+ */
+export const credentialModeEnum = pgEnum("credential_mode", ["subscription", "api_key"]);
+
 /** One row per person. `auth_id` is the id given by the sign-in provider. */
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -43,6 +52,7 @@ export const orgs = pgTable("orgs", {
   id: uuid("id").defaultRandom().primaryKey(),
   slug: text("slug").notNull().unique(),
   name: text("name").notNull(),
+  credentialMode: credentialModeEnum("credential_mode").default("subscription").notNull(),
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 });
@@ -165,3 +175,114 @@ export const rateLimits = pgTable(
   },
   (t) => [primaryKey({ columns: [t.key, t.windowStart] })],
 );
+
+/** What we last saw on GitHub for a repository. Refreshed on demand and by webhooks. */
+export type RepoFacts = {
+  /** Our GitHub App can reach the repository right now. */
+  reachable: boolean;
+  /** Version of each workflow file found on the default branch; null when absent. */
+  buildWorkflow: number | null;
+  qaWorkflow: number | null;
+  defaultBranchProtected: boolean | null;
+};
+
+/** A GitHub repository connected to a workspace. */
+export const repos = pgTable(
+  "repos",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    /** GitHub's ids: the installation of our App, and the repository. */
+    installationId: bigint("installation_id", { mode: "number" }).notNull(),
+    githubRepoId: bigint("github_repo_id", { mode: "number" }).notNull(),
+    owner: text("owner").notNull(),
+    name: text("name").notNull(),
+    defaultBranch: text("default_branch").notNull(),
+    isPrivate: boolean("is_private").notNull(),
+    connectedBy: uuid("connected_by").references(() => users.id, { onDelete: "set null" }),
+    setupPrNumber: integer("setup_pr_number"),
+    setupPrUrl: text("setup_pr_url"),
+    facts: jsonb("facts").$type<RepoFacts>(),
+    factsAt: timestamp("facts_at", { withTimezone: true }),
+    /** Set when the Admin disconnects it, or GitHub tells us the App lost access. */
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // A repository belongs to one workspace at a time.
+    uniqueIndex("repos_github_uq").on(t.githubRepoId).where(sql`${t.removedAt} is null`),
+    index("repos_org_idx").on(t.orgId),
+    index("repos_installation_idx").on(t.installationId),
+  ],
+);
+
+/**
+ * Proof, valid for a few minutes, that GitHub itself told us this person
+ * administers this repository. Written only from GitHub's answer to the
+ * person's own authorization; it is what allows connecting the repository.
+ */
+export const githubRepoGrants = pgTable(
+  "github_repo_grants",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    installationId: bigint("installation_id", { mode: "number" }).notNull(),
+    githubRepoId: bigint("github_repo_id", { mode: "number" }).notNull(),
+    owner: text("owner").notNull(),
+    name: text("name").notNull(),
+    defaultBranch: text("default_branch").notNull(),
+    isPrivate: boolean("is_private").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("github_repo_grants_uq").on(t.userId, t.githubRepoId)],
+);
+
+/**
+ * Which GitHub Actions secret holds a member's Claude credential in a
+ * repository. Only the NAME of the secret is stored. `status` is the outcome
+ * of the last "Run a test".
+ */
+export const claudeLinks = pgTable(
+  "claude_links",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    repoId: uuid("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    secretName: text("secret_name").notNull(),
+    /** untested | testing | ok | failed */
+    status: text("status").default("untested").notNull(),
+    /** Why the last test failed (a code from src/features/github/run-result.ts). */
+    failure: text("failure"),
+    /** Changes at every test: it names the run we are waiting for. */
+    checkRef: text("check_ref"),
+    runId: bigint("run_id", { mode: "number" }),
+    runUrl: text("run_url"),
+    requestedAt: timestamp("requested_at", { withTimezone: true }),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("claude_links_repo_user_uq").on(t.repoId, t.userId),
+    index("claude_links_org_idx").on(t.orgId),
+    index("claude_links_check_idx").on(t.checkRef),
+  ],
+);
+
+/** GitHub delivery ids already handled: a webhook received twice changes nothing (§6.8). */
+export const webhookDeliveries = pgTable("webhook_deliveries", {
+  deliveryId: text("delivery_id").primaryKey(),
+  event: text("event").notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
+});

@@ -4,8 +4,9 @@
  * keys both start with `sk-ant-`. Any text field or route that receives
  * something shaped like one must refuse it instead of storing it.
  *
- * The exact prefixes are to be re-checked against Anthropic's documentation
- * in step 3; the pattern is deliberately broad.
+ * Anthropic's documentation does not state the prefix of the tokens made by
+ * `claude setup-token` (read on 7 December 2026), so the pattern is
+ * deliberately broad: anything that starts like an Anthropic secret.
  */
 const CLAUDE_CREDENTIAL = /sk-ant-[a-z0-9]{2,12}-[A-Za-z0-9_-]{16,}/i;
 

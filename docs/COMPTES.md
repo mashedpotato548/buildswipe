@@ -30,6 +30,29 @@ Points d'attention :
 
 ---
 
+## Vos tâches, dans l'ordre (à faire à la fin du développement)
+
+Vous avez choisi de tout faire à la fin. Le moment venu, je vous donnerai ces étapes **une par une** et j'attendrai votre confirmation entre chacune. Cette liste sert de plan.
+
+| Ordre | Tâche | Section | Durée | État |
+|---|---|---|---|---|
+| 1 | Mettre l'application en ligne sur Vercel | 1 | 5 min | **fait** |
+| 2 | Rendre le dépôt `buildswipe` privé | 2 | 2 min | à faire |
+| 3 | Créer la base Neon et la relier à Vercel | 3 | 5 min | à faire |
+| 4 | Créer l'application Clerk et poser ses deux clés | 4 | 10 min | à faire |
+| 5 | Fabriquer les clés sur `/setup` et les poser dans Vercel | 5 | 5 min | à faire |
+| 6 | Redéployer | 6 | 2 min | à faire |
+| 7 | Créer la GitHub App depuis `/setup`, poser ses six valeurs, redéployer | 7 | 5 min | à faire |
+| 8 | Créer le dépôt vide `buildswipe-demo` | 8 | 3 min | à faire |
+| 9 | Créer votre compte et votre espace dans BuildSwipe, brancher le dépôt de démonstration | 9 | 5 min | à faire |
+| 10 | Connecter votre abonnement Claude et lancer le test | 10 | 10 min | à faire |
+| 11 | Créer le compte E2B et poser sa clé | 11 | 5 min | à faire (étape 4) |
+| 12 | Créer le compte Anthropic Console, acheter 5 $ de crédit, poser la clé | 12 | 5 min | à faire (étape 5) |
+
+Les libellés des boutons de GitHub, Neon, Clerk et Vercel sont repris de leurs documentations ; je ne les ai pas cliqués moi-même.
+
+---
+
 ## 1. Vercel — à faire maintenant (5 minutes)
 
 C'est ce qui vous permet d'essayer le deck sur votre téléphone.
@@ -58,7 +81,7 @@ Je n'ai pas le droit de changer ce réglage à votre place.
 
 Vercel continue de fonctionner avec un dépôt privé.
 
-## 3. Neon, la base de données — étape 2 (5 minutes)
+## 3. Neon, la base de données — (5 minutes)
 
 Le plus simple : laisser Neon poser lui-même ses réglages dans Vercel.
 
@@ -72,7 +95,7 @@ Le plus simple : laisser Neon poser lui-même ses réglages dans Vercel.
 
 Résultat attendu : dans Vercel, projet **buildswipe** → **Settings** → **Environment Variables**, deux lignes sont apparues : `DATABASE_URL` et `DATABASE_URL_UNPOOLED`. Dites-moi si vous les voyez.
 
-## 4. Clerk, la connexion — étape 2 (10 minutes)
+## 4. Clerk, la connexion — (10 minutes)
 
 1. Ouvrez <https://dashboard.clerk.com/sign-up> et créez un compte.
 2. Cliquez **Create application**. Nom : **BuildSwipe**. Laissez **Email** coché (et **Google** si vous voulez). Cliquez **Create application**.
@@ -82,17 +105,16 @@ Résultat attendu : dans Vercel, projet **buildswipe** → **Settings** → **En
 6. Ajoutez une ligne : nom `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, valeur = la **Publishable key** copiée depuis Clerk. Cliquez **Save**.
 7. Ajoutez une ligne : nom `CLERK_SECRET_KEY`, valeur = la **Secret key** copiée depuis Clerk. Cliquez **Save**.
 
-## 5. Clés des notifications — étape 2 (5 minutes)
+## 5. Clés fabriquées par l'application — (5 minutes)
 
-Ces deux clés se fabriquent dans votre navigateur ; personne d'autre ne voit la clé privée.
+Ces valeurs se fabriquent dans votre navigateur ; personne d'autre ne les voit.
 
 1. Ouvrez <https://buildswipe.vercel.app/setup>.
-2. Cliquez **Generate a pair** une seule fois (chaque clic fabrique une nouvelle paire : les deux valeurs doivent venir du même clic). Gardez l'onglet ouvert.
-3. Dans Vercel → **Settings** → **Environment Variables**, ajoutez une ligne nommée `NEXT_PUBLIC_VAPID_PUBLIC_KEY` ; pour la valeur, cliquez **Copy** à côté de la première ligne de la page `/setup` et collez. **Save**.
-4. Ajoutez une ligne nommée `VAPID_PRIVATE_KEY` ; valeur = **Copy** à côté de la deuxième ligne. **Save**.
-5. Ajoutez une ligne nommée `APP_URL`, valeur `https://buildswipe.vercel.app`. **Save**.
+2. Cliquez **Generate keys** une seule fois (chaque clic fabrique de nouvelles valeurs : toutes doivent venir du même clic). Gardez l'onglet ouvert. Quatre lignes apparaissent.
+3. Dans un autre onglet : Vercel → projet **buildswipe** → **Settings** → **Environment Variables**.
+4. Pour chacune des quatre lignes (`NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `APP_SECRET`, `APP_URL`) : dans Vercel, ajoutez une ligne portant ce nom ; pour la valeur, cliquez **Copy** à côté de la ligne dans la page `/setup`, collez, puis **Save**.
 
-## 6. Redéployer — après avoir ajouté des clés
+## 6. Redéployer — après chaque ajout de clés
 
 Vercel ne prend les nouvelles valeurs qu'au déploiement suivant.
 
@@ -100,17 +122,56 @@ Vercel ne prend les nouvelles valeurs qu'au déploiement suivant.
 2. Sur la première ligne, cliquez les trois points **…**, puis **Redeploy**, puis **Redeploy**.
 3. Attendez la pastille verte **Ready** (environ une minute).
 
-## 7. E2B — pour l'étape 4
+## 7. La GitHub App de BuildSwipe — (5 minutes)
+
+C'est elle qui permet à BuildSwipe d'agir dans un dépôt. La page `/setup` la crée pour vous avec les bons réglages. À faire **après** la section 6 (la page doit afficher « Ready » pour « Application secret »).
+
+1. Vérifiez que vous êtes connecté à GitHub dans ce navigateur.
+2. Ouvrez <https://buildswipe.vercel.app/setup>.
+3. Cliquez **Create the GitHub App**.
+4. GitHub affiche une page de confirmation avec le nom **BuildSwipe**. Si GitHub dit que le nom est déjà pris, remplacez-le par **BuildSwipe** suivi de votre pseudo. Cliquez le bouton vert **Create GitHub App**.
+5. Vous revenez sur BuildSwipe, page **GitHub App created**, avec six lignes. **Ne fermez pas cet onglet** : ces valeurs ne sont affichées qu'une fois.
+6. Dans Vercel → **Settings** → **Environment Variables**, ajoutez les six lignes une par une (nom à gauche, **Copy** puis coller à droite, **Save**) : `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_PRIVATE_KEY`.
+7. Redéployez (section 6).
+
+Si l'onglet a été fermé trop tôt : supprimez l'App sur GitHub (votre photo → **Settings** → **Developer settings** → **GitHub Apps** → **BuildSwipe** → **Advanced** → **Delete GitHub App**) et recommencez au point 2.
+
+## 8. Le dépôt de démonstration — (3 minutes)
+
+Je n'ai pas le droit de créer un dépôt à votre place. Vous créez un dépôt vide, j'y dépose l'application d'exemple.
+
+1. Ouvrez <https://github.com/new>.
+2. **Repository name** : `buildswipe-demo`.
+3. Cochez **Private**.
+4. Ne cochez rien d'autre (pas de README, pas de .gitignore).
+5. Cliquez **Create repository**.
+6. Dites-moi « le dépôt de démonstration est créé ». Je vous dirai alors comment me le rendre accessible, puis j'y pousserai l'application.
+
+## 9. Brancher le dépôt de démonstration dans BuildSwipe — (5 minutes)
+
+1. Dans BuildSwipe, ouvrez votre espace → **Settings** → **Repositories** → **Connect GitHub**.
+2. La première fois, l'écran indique que l'App n'est installée nulle part : cliquez **Install on GitHub**.
+3. Sur GitHub : choisissez votre compte, cochez **Only select repositories**, choisissez **buildswipe-demo**, cliquez **Install**, puis **Authorize** si GitHub le demande.
+4. De retour dans BuildSwipe, cliquez **Connect** à côté de `buildswipe-demo`.
+5. Sur la liste de contrôle, cliquez **Propose setup**, puis **Open pull request**.
+6. Sur GitHub, cliquez **Merge pull request**, puis **Confirm merge**.
+7. Revenez sur BuildSwipe : la ligne « Workflow files present » passe au vert en quelques secondes.
+
+## 10. Votre jeton Claude — (10 minutes)
+
+L'écran **Connect Claude** de BuildSwipe vous guide pas à pas (installer Claude Code, lancer `claude setup-token`, coller le jeton **dans GitHub**, jamais dans BuildSwipe ni dans notre discussion, puis **Run a test**). Il faut un abonnement Claude payant.
+
+## 11. E2B — pour l'étape 4
 
 1. Ouvrez <https://e2b.dev> et cliquez **Sign up** (connexion avec GitHub).
 2. Restez sur l'offre **Hobby**.
 
-## 8. Anthropic Console — pour l'étape 5
+## 12. Anthropic Console — pour l'étape 5
 
 1. Ouvrez <https://platform.claude.com> et créez un compte (distinct de votre abonnement Claude).
 2. Dans **Billing**, achetez **5 $** de crédit.
 
-## 9. Resend — facultatif
+## 13. Resend — facultatif
 
 Pas nécessaire pour l'instant : les invitations partent par Clerk. Resend demandera un nom de domaine.
 

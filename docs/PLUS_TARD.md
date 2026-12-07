@@ -16,3 +16,8 @@ Idées notées en chemin, hors périmètre du MVP. On n'y touche pas maintenant.
 - **Transfert de propriété et suppression d'un espace de travail** ; quitter un espace soi-même.
 - **Liste des appareils abonnés** aux notifications, avec retrait à distance.
 - **Drizzle 1.0** quand elle sera stable (fera aussi disparaître les 4 alertes `npm audit` de l'outil de développement).
+- **Si GitHub refuse la lecture d'un secret par un nom calculé** (`secrets[inputs.claude_secret]`, non écrit dans sa documentation) : repli = une petite modification du fichier de workflow par Requester, proposée par pull request, qui cite son secret par son nom exact.
+- **Rendre la GitHub App publique** (installable par d'autres comptes) au premier client extérieur.
+- **Plusieurs comptes GitHub par Admin** et choix de l'installation quand il y en a beaucoup ; pagination au-delà de 100 dépôts par installation.
+- **Renouvellement du jeton Claude** : rappeler au Requester un mois avant l'expiration (le jeton dure un an).
+- **Vérifier la présence du secret sans lancer d'exécution** : demanderait la permission « Secrets » ; écarté pour l'instant.

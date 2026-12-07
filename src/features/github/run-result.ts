@@ -1,0 +1,39 @@
+import { STEP } from "./workflows";
+
+/** Why a "Run a test" did not end green, in words the guide can act on. */
+export type TestFailure =
+  | "secretMissing" // no secret with that name in the repository
+  | "badSecretName" // the workflow refused the name
+  | "claudeRejected" // Claude did not accept the credential (expired, revoked, wrong value)
+  | "workflowMissing" // the workflow file is not on the default branch
+  | "notStarted" // GitHub accepted nothing, or the run never appeared
+  | "cancelled"
+  | "timedOut" // we waited too long for a result
+  | "other";
+
+export type TestOutcome = { status: "ok" } | { status: "failed"; failure: TestFailure };
+
+type Job = { conclusion: string | null; steps: { name: string; conclusion: string | null }[] };
+
+/**
+ * Turns a finished workflow run into green or a reason. The first failed step
+ * tells which of our checks stopped the run.
+ */
+export function interpretTestRun(conclusion: string | null, jobs: Job[]): TestOutcome {
+  if (conclusion === "success") return { status: "ok" };
+  if (conclusion === "cancelled") return { status: "failed", failure: "cancelled" };
+  const failedStep = jobs.flatMap((job) => job.steps).find((step) => step.conclusion === "failure");
+  switch (failedStep?.name) {
+    case STEP.secretName:
+      return { status: "failed", failure: "badSecretName" };
+    case STEP.secretPresent:
+      return { status: "failed", failure: "secretMissing" };
+    case STEP.claude:
+      return { status: "failed", failure: "claudeRejected" };
+    default:
+      return { status: "failed", failure: conclusion === "timed_out" ? "timedOut" : "other" };
+  }
+}
+
+/** A test with no answer after this long is reported as failed instead of spinning forever. */
+export const TEST_TIMEOUT_MS = 10 * 60 * 1000;

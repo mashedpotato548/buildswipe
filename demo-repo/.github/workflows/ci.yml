@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Throwaway database that only lives for the duration of the job.
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: atlas_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run lint
+
+      - run: npm run typecheck
+
+      - name: Unit tests (no database)
+        run: npm test
+
+      - run: npm run build
+
+      - name: Migrate, seed and run the integration tests
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/atlas_test
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/atlas_test
+        run: |
+          npm run db:migrate
+          npm run db:seed
+          npm test

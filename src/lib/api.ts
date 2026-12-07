@@ -5,15 +5,16 @@
 export type ApiResult<T> = ({ ok: true } & T) | { ok: false; error: string };
 
 export async function api<T = Record<string, never>>(
-  method: "POST" | "PUT" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
 ): Promise<ApiResult<T>> {
   try {
     const response = await fetch(path, {
       method,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body ?? {}),
+      ...(method === "GET"
+        ? { cache: "no-store" as const }
+        : { headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) }),
     });
     const data: unknown = await response.json().catch(() => null);
     if (response.ok && typeof data === "object" && data !== null) return data as ApiResult<T>;

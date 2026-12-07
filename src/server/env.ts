@@ -57,13 +57,55 @@ export function appUrl(): string {
   return "http://localhost:3000";
 }
 
-export type SetupStatus = { auth: boolean; database: boolean; push: boolean };
+/** The root secret every signing and encryption key is derived from. */
+export function appSecret(): string | null {
+  const secret = read("APP_SECRET");
+  return secret && secret.length >= 32 ? secret : null;
+}
+
+export type GitHubAppConfig = {
+  appId: string;
+  slug: string;
+  privateKey: string;
+  webhookSecret: string;
+  clientId: string;
+  clientSecret: string;
+  /** REST API and website. Only ever different from GitHub's in local tests. */
+  apiUrl: string;
+  webUrl: string;
+};
+
+/** GitHub's addresses. A test may point the app at a stand-in GitHub; a hosted deployment never does. */
+export function githubUrls(): { apiUrl: string; webUrl: string } {
+  const local = !isHosted();
+  return {
+    apiUrl: (local && read("GITHUB_API_URL")) || "https://api.github.com",
+    webUrl: (local && read("GITHUB_WEB_URL")) || "https://github.com",
+  };
+}
+
+/** Our GitHub App. `null` until every one of its values is present. */
+export function githubApp(): GitHubAppConfig | null {
+  const appId = read("GITHUB_APP_ID");
+  const slug = read("GITHUB_APP_SLUG");
+  // Vercel stores a multi-line value as is; a single line with \n also works.
+  const privateKey = read("GITHUB_APP_PRIVATE_KEY")?.replace(/\\n/g, "\n") ?? null;
+  const webhookSecret = read("GITHUB_WEBHOOK_SECRET");
+  const clientId = read("GITHUB_APP_CLIENT_ID");
+  const clientSecret = read("GITHUB_APP_CLIENT_SECRET");
+  if (!appId || !slug || !privateKey || !webhookSecret || !clientId || !clientSecret) return null;
+  return { appId, slug, privateKey, webhookSecret, clientId, clientSecret, ...githubUrls() };
+}
+
+export type SetupStatus = { auth: boolean; database: boolean; push: boolean; secret: boolean; github: boolean };
 
 export function setupStatus(): SetupStatus {
   return {
     auth: authMode() !== "none",
     database: databaseUrl() !== null,
     push: vapidKeys() !== null,
+    secret: appSecret() !== null,
+    github: githubApp() !== null,
   };
 }
 

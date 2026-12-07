@@ -35,6 +35,7 @@ Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits ti
 - **Mode « abonnement » testé d'abord** ; la confirmation écrite d'Anthropic reste à obtenir avant tout client (section 2).
 - GitHub App et dépôt de démonstration : sous le **compte GitHub personnel gratuit** du fondateur (pas d'organisation à créer pour l'instant). À revoir au premier client.
 - Adresse du site : `https://buildswipe.vercel.app`. Rendu et fluidité de l'étape 1 validés.
+- **Toutes les tâches manuelles du fondateur sont reportées à la fin du développement** (décidé le 7 décembre 2026). Conséquences : les étapes 3 à 8 s'enchaînent sans attendre de validation ; tout est essayé ici contre des services **simulés** (faux GitHub, etc.) ; chaque entrée du journal sépare « vérifié ici » et « à vérifier avec vos comptes » ; des ajustements sont probables au moment de brancher les vrais comptes. La liste complète des tâches manuelles est tenue à jour à la fin de `docs/COMPTES.md`.
 
 ## 1 ter. Choix techniques de l'étape 2
 
@@ -59,6 +60,27 @@ Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits ti
 | 33 | Sécurité au niveau des lignes de Postgres (RLS) non utilisée. | Le « Scope » couvre le besoin ; RLS est un durcissement possible (`PLUS_TARD.md`). |
 | 34 | `npm audit` signale 4 alertes « modérées » dans un outil de développement (`drizzle-kit` → `esbuild`). | Non livré en production ; à réévaluer à la sortie de Drizzle 1.0. |
 
+## 1 quater. Choix techniques de l'étape 3
+
+| # | Choix | Pourquoi |
+|---|---|---|
+| 35 | **Client GitHub écrit à la main** (une douzaine d'appels, `src/server/github/client.ts`), sans la bibliothèque Octokit. | Peu d'appels, chacun demande un jeton limité à **un dépôt** et aux **permissions de cette opération** ; aucun jeton GitHub n'est stocké ni journalisé. |
+| 36 | **La connexion ne fait jamais confiance à un identifiant trouvé dans une adresse.** L'Admin clique « Connect GitHub », autorise notre App chez GitHub, et c'est GitHub qui nous dit quels dépôts il **administre** parmi ceux où l'App est installée. Il choisit ensuite dans cette liste, valable 15 minutes. | La documentation GitHub prévient que l'`installation_id` ajouté à l'adresse de retour peut être falsifié **[lu]**. Sans cette précaution, n'importe qui pourrait brancher le dépôt d'un autre. |
+| 37 | Un dépôt appartient à **un seul espace de travail** ; s'il est déjà pris ailleurs, l'écran dit « In another workspace » sans dire lequel. | Isolation entre entreprises ; pas de fuite d'information. |
+| 38 | **Un seul secret racine `APP_SECRET`**, dont on dérive une clé par usage (lien de connexion GitHub, puis jetons des workflows, liens d'aperçu, chiffrement). | Une seule valeur à poser dans Vercel au lieu de quatre. Remplace `PREVIEW_SECRETS_KEY` et `PREVIEW_TOKEN_SECRET` prévus au départ. |
+| 39 | Les deux fichiers de workflow sont **fabriqués par notre serveur**, numérotés (`# buildswipe-workflow: build v1`) et proposés par **pull request** ; un humain la fusionne sur GitHub. La liste de contrôle dit « à mettre à jour » quand une version plus récente existe. | Le CTO lit ce qui entre dans son dépôt ; BuildSwipe ne fusionne jamais rien lui-même. |
+| 40 | Le workflow ne se lance **que par notre déclenchement** (`workflow_dispatch`), avec un accès **en lecture seule** au code à cette étape, et lit le jeton Claude dans les secrets du dépôt ; nous n'envoyons que le **nom** du secret. | Brief §5.1 : aucun jeton ne passe par nous. |
+| 41 | Le nom du secret commence obligatoirement par **`CLAUDE_TOKEN_`** (contrôlé dans l'application **et** dans le workflow) ; un nom = une seule personne par dépôt. | Sans le préfixe, on pourrait faire lire au workflow un autre secret du dépôt (mot de passe de base, clé de paiement). Sans l'unicité, on pourrait coder sur l'abonnement d'un collègue. |
+| 42 | **« Run a test »** lance une vraie exécution courte dans GitHub Actions du client. Le résultat arrive par webhook ; le verdict est **relu chez GitHub** (on ne croit pas le contenu du webhook) ; sans webhook, l'écran redemande à GitHub après 20 secondes ; échec « pas de réponse » après 10 minutes. Chaque échec a sa phrase : secret absent, nom invalide, jeton refusé par Claude, fichiers de workflow absents. | Brief §5.1 : vert ou rouge, avec un message clair. |
+| 43 | **Pas de permission « Secrets »** : nous ne lisons ni la liste ni la valeur des secrets. La seule vérification est le test ci-dessus. | Moins de pouvoir demandé = moins de risque ; un secret présent mais expiré serait de toute façon « vert » à tort. |
+| 44 | Webhooks : signature vérifiée sur les octets exacts **avant** toute lecture ; chaque livraison n'est appliquée qu'une fois ; nous n'en gardons que des identifiants et des numéros, **aucun texte libre** (un test place un faux jeton Claude dans une pull request et vérifie qu'aucune table ne le contient). | Brief §7 et §6.8. C'est la seule porte qui ne peut pas refuser un contenu : GitHub renverrait la livraison sans fin. |
+| 45 | **Création de la GitHub App en un clic depuis `/setup`** (procédure « App Manifest » de GitHub **[lu]**) : la page envoie la description de l'App à GitHub, le fondateur confirme, GitHub renvoie les six valeurs à poser dans Vercel. Elles sont affichées une fois et jamais enregistrées. | Évite de recopier à la main une vingtaine de réglages et de cocher sept permissions. |
+| 46 | App créée **privée** (installable seulement sur le compte du fondateur) pour la phase de test. | À rendre publique au premier client extérieur. |
+| 47 | Le **dépôt de démonstration** (« Atlas Trading », suivi de commandes) vit pour l'instant dans le dossier `demo-repo/` de ce dépôt. | La session n'a pas le droit de créer un dépôt. À la fin, le fondateur crée un dépôt vide `buildswipe-demo` et j'y pousse ce dossier. |
+| 48 | Le réglage `credential_mode` (abonnement / clé API) existe en base et dans le workflow ; l'écran pour le changer arrive avec les réglages (étape 8). En mode clé API, le secret s'appelle `ANTHROPIC_API_KEY` et appartient au client. | Brief §5.1 : prévu dès maintenant, pour basculer sans réécriture. |
+| 49 | **Prévu pour l'étape 5** : l'agent Claude tournera avec un jeton GitHub **en lecture seule** ; une étape distincte et fixe du workflow poussera la branche et ouvrira la pull request avec un jeton court, limité au dépôt, sans la permission « workflows ». | La CI du client se déclenche (un envoi fait avec le jeton par défaut ne la déclenche pas **[lu]**), l'agent ne détient jamais de jeton d'écriture, et il ne peut pas modifier les workflows du client. |
+| 50 | Tests : un **faux GitHub** écrit d'après la documentation (il refuse un appel fait avec trop peu de permissions, comme le vrai) ; les tests de bout en bout démarrent aussi une deuxième copie de l'application **sans aucun réglage**, pour essayer `/setup` comme au premier jour. | Tout l'étage GitHub est essayé sans compte. Ce n'est pas GitHub : voir « non vérifié » dans le journal. |
+
 ## 2. Faits vérifiés pour les étapes suivantes
 
 ### Action GitHub `anthropics/claude-code-action` **[lu]**
@@ -79,6 +101,26 @@ Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits ti
 ### GitHub **[lu]**
 
 - `workflow_dispatch` : 25 entrées au plus, 65 535 caractères au total. L'API renvoie désormais l'identifiant de l'exécution (version d'API `2026-03-10`) : envoyer l'en-tête de version explicitement.
+
+Relu sur `docs.github.com` le 7 décembre 2026 :
+
+- **Création d'une App par « manifest »** : le navigateur envoie la description à `github.com/settings/apps/new` ; GitHub renvoie un code valable une heure ; `POST /app-manifests/{code}/conversions` rend `id`, `slug`, `client_id`, `client_secret`, `webhook_secret`, `pem`.
+- **Retour d'installation** : « Bad actors can hit this URL with a spoofed `installation_id` » → décision 36. Le jeton d'utilisateur s'obtient par `POST github.com/login/oauth/access_token` et dure 8 heures ; `GET /user/installations` puis `/user/installations/{id}/repositories` listent ce que la personne **et** l'App voient toutes deux, avec `permissions.admin`.
+- **Jeton d'application** : signature RS256, valable 10 minutes au plus, émetteur = *client ID* (recommandé). **Jeton d'installation** : 1 heure, limitable par `repository_ids` et `permissions`.
+- **Webhooks** : en-tête `X-Hub-Signature-256` (HMAC-SHA-256 du corps brut), répondre en moins de 10 secondes, corps de 25 Mo au plus ; une relivraison garde le même `X-GitHub-Delivery`. Les événements `installation` arrivent sans abonnement.
+- **Déclenchement** : le fichier de workflow doit être sur la branche par défaut ; il faut la permission Actions en écriture ; la réponse contient `workflow_run_id` et `html_url`.
+- **Fichiers** : modifier un fichier sous `.github/workflows/` exige la permission « workflows ». **Fusion** d'une pull request : permission Contents en écriture.
+- **CI** : les événements causés par le `GITHUB_TOKEN` par défaut ne lancent pas de workflow (sauf `workflow_dispatch` et `repository_dispatch`) ; utiliser un jeton d'installation d'App.
+- **Secrets** : dépôt personnel → il faut être collaborateur ; dépôt d'organisation → accès en écriture. Noms en `[A-Z0-9_]`, pas de préfixe `GITHUB_`, pas de chiffre en premier. Un secret absent vaut une chaîne vide ; un secret ne s'utilise pas directement dans un `if:`. Les secrets d'organisation ne sont pas disponibles pour les dépôts privés sur l'offre gratuite.
+- **GitHub Actions sur l'offre gratuite** : une enveloppe mensuelle de calcul est incluse pour les dépôts privés (relevé : 12 $ par mois). Ce qui se passe au-delà n'a pas été relu : à vérifier avant un usage intensif.
+- **Non écrit dans la documentation** : la lecture d'un secret par un nom calculé (`secrets[inputs.claude_secret]`), sur laquelle repose notre workflow. La syntaxe d'index est documentée pour les contextes en général, pas cet usage précis. **À vérifier à la première vraie exécution** ; solution de repli notée dans `PLUS_TARD.md`.
+
+Relu sur `code.claude.com/docs` le 7 décembre 2026 (action `anthropics/claude-code-action@v1`) :
+
+- `allowed_bots` : liste séparée par des virgules, exemples avec le suffixe `[bot]`. Les exemples utilisent `actions/checkout@v6`. `id-token: write` ne sert qu'à l'authentification par l'App Claude officielle (non utilisée).
+- `claude_args` accepte `--max-turns`, `--allowedTools`, `--model`, `--permission-mode`, `--json-schema` (résultat dans la sortie `structured_output`).
+- `claude setup-token` : jeton d'un an, offres payantes uniquement. **Le préfixe du jeton n'est pas indiqué** : notre garde-fou reste volontairement large (`sk-ant-…`).
+- Installation de Claude Code : `curl -fsSL https://claude.ai/install.sh | bash` (macOS, Linux) ; `irm https://claude.ai/install.ps1 | iex` (Windows).
 
 ### E2B **[résumé] / [code]** — documentation non lisible depuis cette session
 
@@ -108,10 +150,10 @@ Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits ti
 | Service | Données | Lieu | Vérification |
 |---|---|---|---|
 | Vercel | Application, journaux | Fonctions : Francfort (`fra1`) ; réseau mondial | [lu] + constaté en ligne |
-| Neon | Base : espaces, membres (nom, e-mail), rôles, invitations, appareils abonnés aux notifications, journal d'audit | Francfort (`aws-eu-central-1`), à choisir à la création | [lu] |
+| Neon | Base : espaces, membres (nom, e-mail), rôles, invitations, appareils abonnés aux notifications, journal d'audit, dépôts connectés (nom, identifiants GitHub), **nom** du secret Claude de chaque personne | Francfort (`aws-eu-central-1`), à choisir à la création | [lu] |
 | Clerk | Comptes : e-mail, nom, mot de passe ou connexion sociale | **États-Unis, pas d'option Europe** | [lu] |
 | Services de notification (Google, Apple, Mozilla, Microsoft) | Titre, texte et lien de chaque notification, chiffrés de bout en bout jusqu'à l'appareil | Mondial, selon le navigateur de chaque utilisateur | [code] |
-| GitHub | Code, exécutions, secrets | États-Unis | [lu] |
+| GitHub | Code, exécutions, secrets (dont le jeton Claude de chaque Requester, que nous ne voyons jamais) | États-Unis | [lu] |
 | Anthropic (API) | Texte des demandes et des diffs envoyés à l'IA | Routage mondial, pas d'option Europe | [lu] |
 | E2B | Code du dépôt et valeurs de test, le temps de l'aperçu | États-Unis par défaut ; Europe (Belgique) sur l'offre Pro, via le support | [résumé] |
 | Vercel Blob | Vidéos de QA | À vérifier à l'étape 6 | non vérifié |
@@ -121,4 +163,18 @@ Plusieurs services sont hors du Maroc et hors d'Europe : le transfert de donnée
 
 ## 4. Permissions de la GitHub App
 
-À remplir à l'étape 3, une ligne par permission, avec sa justification.
+La liste demandée à GitHub est dans `src/features/github/manifest.ts` ; un test échoue si elle diffère de ce tableau. Pour chaque opération, notre serveur demande en plus un jeton limité **au dépôt concerné** et **aux seules permissions de l'opération** (colonne de droite).
+
+| Permission | Niveau | Pourquoi | Utilisée par |
+|---|---|---|---|
+| `metadata` | read | Obligatoire pour toute GitHub App : nom du dépôt, branche par défaut, public ou privé. | Toutes les opérations |
+| `contents` | write | Lire l'état de la branche par défaut et nos fichiers de workflow ; créer la branche de mise en place ; plus tard créer la branche de chaque demande et **fusionner quand le Validator le décide** (GitHub exige cette permission pour fusionner). | Liste de contrôle (lecture) ; « Propose setup » (écriture) ; étapes 5 et 7 |
+| `pull_requests` | write | Ouvrir la pull request de mise en place, puis celle de chaque demande ; lire leur état ; les fermer lors d'un refus. | « Propose setup » ; étapes 5 et 7 |
+| `actions` | write | Lancer nos deux workflows et lire comment une exécution s'est terminée. | « Run a test » ; étapes 5 et 6 |
+| `workflows` | write | Ajouter ou mettre à jour nos deux fichiers sous `.github/workflows/` dans la pull request de mise en place : GitHub refuse toute modification de workflow sans elle. | « Propose setup » uniquement. Le jeton qui poussera le code de l'agent ne l'aura **pas**. |
+| `checks` | read | Lire le résultat de la CI du client pour l'afficher sur la carte. | Étape 7 |
+| `statuses` | read | Même but, pour les CI qui publient des « statuts » plutôt que des « checks ». | Étape 7 |
+
+Événements reçus : `workflow_run` (fin d'une exécution), `pull_request` (pull request fusionnée ou fermée). Les événements `installation` (App désinstallée, dépôt retiré) arrivent d'office.
+
+**Volontairement non demandées** : `secrets` (décision 43), `administration` (réglages du dépôt et règles de protection : nous ne lisons que « branche protégée : oui ou non »), `members`, `issues`, et toute permission de compte. L'autorisation donnée par l'Admin (« Connect GitHub ») ne sert qu'à lister ses dépôts ; son jeton est jeté aussitôt.

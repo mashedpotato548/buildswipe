@@ -11,6 +11,9 @@ export const RATE_RULES = {
   invite: { limit: 30, windowSeconds: 3_600 },
   testNotification: { limit: 5, windowSeconds: 60 },
   subscribePush: { limit: 20, windowSeconds: 3_600 },
+  githubConnect: { limit: 20, windowSeconds: 3_600 },
+  proposeSetup: { limit: 10, windowSeconds: 3_600 },
+  claudeTest: { limit: 6, windowSeconds: 3_600 },
 } as const satisfies Record<string, RateRule>;
 
 export function windowStart(now: Date, windowSeconds: number): Date {
