@@ -100,7 +100,8 @@ Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits ti
 
 - Hobby : fonction de 300 s au plus, tâche planifiée une fois par jour au plus, Blob 1 Go. Un dépôt privé d'un compte personnel se déploie sur Hobby. La production est publique, les aperçus de branche sont protégés par défaut.
 - La branche de production est la branche par défaut du dépôt : **chaque envoi sur cette branche met le site à jour.**
-- **Non vérifié** : la formulation exacte de l'interdiction d'usage commercial sur Hobby ; l'existence de la variable `VERCEL_PROJECT_PRODUCTION_URL` (l'application fonctionne sans, grâce à `APP_URL`).
+- Variables fournies par Vercel : `VERCEL=1` et `VERCEL_PROJECT_PRODUCTION_URL` (domaine de production, sans `https://`), disponibles à la construction et à l'exécution. La page ne dit pas si elles sont activées par défaut : on pose donc aussi `APP_URL` à la main.
+- **Non vérifié** : la formulation exacte de l'interdiction d'usage commercial sur Hobby.
 
 ## 3. Où sont stockées les données (pour le dossier loi 09-08)
 

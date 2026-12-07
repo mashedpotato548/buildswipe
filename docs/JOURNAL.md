@@ -67,6 +67,7 @@ Pour reprendre après une interruption : lire `CLAUDE.md`, puis la dernière ent
 - Tests d'isolation : un membre de l'entreprise A ne peut ni lire ni modifier les membres, invitations ou réglages de B (services et routes).
 - Test qui échoue si une route ou un champ accepte une valeur ressemblant à un jeton Claude.
 - Captures d'écran de tous les nouveaux écrans regardées, clair et sombre, téléphone et ordinateur.
+- **Site en ligne après l'envoi** (`https://buildswipe.vercel.app`, 7 décembre, 21 h 10 UTC) : `/` annonce « Sign-in is not set up yet » ; `/sample`, `/design`, `/setup` (trois lignes « Missing »), `/sw.js`, le manifeste répondent ; `/deck` renvoie vers `/sample` ; une création d'espace sans connexion est refusée (503), une valeur en forme de jeton Claude est refusée (422), une requête venant d'un autre site est refusée (403) ; la fonction répond depuis Francfort.
 - Avec de fausses clés Clerk : la construction réussit, les pages protégées renvoient vers Clerk, `/sample` et `/setup` restent ouvertes, les routes répondent 401.
 
 ### Non vérifié
