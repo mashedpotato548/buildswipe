@@ -46,3 +46,52 @@ Pour reprendre après une interruption : lire `CLAUDE.md`, puis la dernière ent
 - Le site de shadcn/ui, ceux de Vercel, Neon, Clerk, E2B, Resend, Next.js et Tailwind sont bloqués par le réseau de la session. Les documentations de Next.js et de Base UI sont lisibles dans `node_modules`.
 - Next.js 16.5 : `middleware` s'appelle `proxy`, les composants dépendant du navigateur passent par `use(browser())` dans un `<Suspense>`.
 - Dans les tests, une carte qui s'envole reste une fraction de seconde dans la page (désactivée) : cibler la carte du dessus avec `:not([inert])`.
+
+## Session 2 — 7 décembre 2026
+
+### État
+
+- **Étape 1 : validée par le fondateur** (« oui tout me va, continue »). Produit renommé **BuildSwipe**.
+- **Étape 2 : construite et testée ici ; pas encore essayée avec les vrais comptes.** Elle ne sera vraiment terminée que lorsque le fondateur aura branché Neon, Clerk et les clés de notification (`docs/COMPTES.md`, sections 2 à 6) et essayé sur son téléphone. Ne pas commencer l'étape 3 avant.
+
+### Ce qui existe en plus
+
+- Connexion (Clerk, pour l'identité seulement), création d'un espace de travail, invitations par e-mail, trois rôles, changement de rôle, retrait d'un membre, règle « toujours au moins un Admin ».
+- Pages : `/` (porte d'entrée), `/welcome` (créer un espace, accepter une invitation), `/w/<espace>/deck`, `/requests` (vide pour l'instant), `/team`, `/settings` (notifications), `/sample` (deck d'exemple, public), `/setup` (liste de ce qui reste à brancher + fabrique des clés de notification).
+- Notifications push : service worker, écran d'activation (Android : un bouton puis la demande ; iPhone : étapes « Share → Add to Home Screen »), bouton d'essai, interrupteurs push / e-mail, heures calmes, badge du nombre de cartes en attente.
+- Côté serveur : base (8 tables, migrations appliquées à chaque déploiement), isolation entre entreprises, enveloppe unique des routes, limites de fréquence, journal d'audit.
+
+### Vérifié
+
+- `npm run check` : typage, lint, 149 tests unitaires, 140 tests de bout en bout (téléphone + ordinateur), sur la version de production avec une vraie base Postgres en mémoire.
+- Tests d'isolation : un membre de l'entreprise A ne peut ni lire ni modifier les membres, invitations ou réglages de B (services et routes).
+- Test qui échoue si une route ou un champ accepte une valeur ressemblant à un jeton Claude.
+- Captures d'écran de tous les nouveaux écrans regardées, clair et sombre, téléphone et ordinateur.
+- Avec de fausses clés Clerk : la construction réussit, les pages protégées renvoient vers Clerk, `/sample` et `/setup` restent ouvertes, les routes répondent 401.
+
+### Non vérifié
+
+- **Inscription et connexion réelles par Clerk**, e-mail d'invitation envoyé par Clerk, comportement de Clerk « Development » dans l'application installée sur l'écran d'accueil (iPhone surtout).
+- **Réception d'une vraie notification sur un vrai téléphone** (Android et iPhone).
+- Connexion à Neon et migrations pendant un déploiement Vercel.
+- Les libellés exacts des boutons de Neon, Clerk et Vercel dans `docs/COMPTES.md` (lus dans leurs documentations, pas cliqués).
+
+### En attente du fondateur
+
+1. Rendre le dépôt privé (section 2 de `COMPTES.md`).
+2. Neon (section 3), puis Clerk (section 4), puis clés de notification (section 5), puis redéployer (section 6). Une étape à la fois, avec confirmation.
+3. Essayer : créer un compte, créer un espace, inviter une deuxième adresse, activer les notifications sur son téléphone, envoyer la notification d'essai.
+
+### Prochaine étape (après validation)
+
+Étape 3 : GitHub App, connexion d'un dépôt, modèle de workflow, déclenchement de l'agent. Relire d'abord la documentation de `anthropics/claude-code-action` et celle des GitHub Apps ; remplir la section 4 de `DECISIONS.md`.
+
+### Pièges rencontrés
+
+- La session ne lit pas les sites de Vercel, Neon, Clerk. Contournement : lancer une session fille sur l'environnement de travail « buildswipe » (réseau élargi), qui lit et rapporte. Pour la prochaine session, choisir directement cet environnement.
+- Changer la visibilité du dépôt est interdit à la session : le fondateur le fait par clics.
+- Cache Components : sans `await io()` avant un accès à la base, Next.js tente la requête pendant le pré-rendu et journalise une erreur (`Date.now()`).
+- `import webpush from "web-push"` donne `undefined` : utiliser `import * as webpush`.
+- Chromium sans écran répond « denied » aux demandes de notification : les tests simulent la permission et l'abonnement.
+- Fuseau `Africa/Casablanca` : décalage variable selon la version des données de fuseaux ; les tests utilisent `Europe/Paris`.
+- Les variables d'environnement exportées dans une commande ne survivent pas à la suivante : les passer sur la même ligne.

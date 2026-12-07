@@ -14,7 +14,7 @@ export const SAMPLE_IDS = [
 ] as const;
 
 export async function openDeck(page: Page): Promise<void> {
-  await page.goto("/deck");
+  await page.goto("/sample");
   await expect(topCard(page)).toHaveAttribute("data-card-id", SAMPLE_IDS[0]);
 }
 

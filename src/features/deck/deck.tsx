@@ -4,6 +4,7 @@ import { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState
 import { browser } from "react-dom";
 import { AnimatePresence, useMotionValue } from "motion/react";
 import { QaPlayer } from "@/features/qa/qa-player";
+import { setPendingCount } from "@/features/shell/pending-count";
 import { m } from "@/i18n";
 import { ActionBar, DeckStatus, EmptyDeck, LaterButton } from "./deck-pieces";
 import { ChangesSheet, FilesSheet, RejectSheet } from "./decision-sheets";
@@ -38,7 +39,16 @@ function isTyping(target: EventTarget | null): boolean {
  * Swipe right to merge, left to reject, up to request changes. Every gesture
  * has a button and a key.
  */
-export function Deck({ cards, sample = false }: { cards: DeckCard[]; sample?: boolean }) {
+export function Deck({
+  cards,
+  sample = false,
+  reportPending = false,
+}: {
+  cards: DeckCard[];
+  sample?: boolean;
+  /** Share the number of waiting cards with the navigation and the app icon. */
+  reportPending?: boolean;
+}) {
   // Browser only: the deck depends on what is saved on this device and on the
   // clock. On the server this suspends and the skeleton is sent instead.
   use(browser());
@@ -64,6 +74,11 @@ export function Deck({ cards, sample = false }: { cards: DeckCard[]; sample?: bo
   useEffect(() => {
     lift.set(0);
   }, [topId, lift]);
+
+  const waiting = queue.length;
+  useEffect(() => {
+    if (reportPending) setPendingCount(waiting);
+  }, [reportPending, waiting]);
 
   const attempt = useCallback(
     (action: DecisionAction) => {
@@ -151,7 +166,7 @@ export function Deck({ cards, sample = false }: { cards: DeckCard[]; sample?: bo
     <div
       data-deck-root
       data-ready
-      className="mx-auto flex h-dvh w-full max-w-card flex-col px-2 pb-[max(16px,env(safe-area-inset-bottom))] pt-[env(safe-area-inset-top)]"
+      className="mx-auto flex h-full w-full max-w-card flex-col px-2 pb-[max(16px,env(safe-area-inset-bottom))]"
     >
       <div className="flex h-8 shrink-0 items-center gap-1">
         <DeckStatus

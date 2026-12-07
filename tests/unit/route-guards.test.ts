@@ -1,0 +1,51 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * PROMPT_MVP §7: "a test that fails if a field or a route accepts a value
+ * that looks like a subscription token". This is the first half: no route
+ * can exist without the guard. tests/e2e/security.spec.ts then sends a token
+ * to each of them and expects a refusal.
+ */
+function routeFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return routeFiles(full);
+    return entry.name === "route.ts" ? [full] : [];
+  });
+}
+
+describe("every API route goes through the guards", () => {
+  const files = routeFiles("src/app/api");
+
+  it("finds the routes", () => {
+    expect(files.length).toBeGreaterThanOrEqual(9);
+  });
+
+  it.each(files)("%s", (file) => {
+    const source = readFileSync(file, "utf8");
+    const usesWrapper = /from "@\/server\/http"/.test(source) && /=\s*route[<(]/.test(source);
+    const guardsItself = source.includes("containsClaudeCredential(");
+    expect(usesWrapper || guardsItself).toBe(true);
+    // Each exported handler is built by the wrapper (or is the one sample route that guards itself).
+    const handlers = [...source.matchAll(/export (?:const|async function) (GET|POST|PUT|PATCH|DELETE)\b([^\n]*)/g)];
+    expect(handlers.length).toBeGreaterThan(0);
+    for (const [, method, rest] of handlers) {
+      expect(guardsItself || /=\s*route[<(]/.test(rest ?? ""), `${file} ${method}`).toBe(true);
+    }
+  });
+
+  it("the security test lists every route", () => {
+    const spec = readFileSync("tests/e2e/security.spec.ts", "utf8");
+    for (const file of files) {
+      if (file.includes("api/demo/")) continue; // covered in tests/e2e/shell.spec.ts
+      const pattern = file
+        .replace(/^src\/app/, "")
+        .replace(/\/route\.ts$/, "")
+        .replace(/\[slug\]/g, "${slug}")
+        .replace(/\[id\]/g, "${id}");
+      expect(spec, pattern).toContain(pattern);
+    }
+  });
+});

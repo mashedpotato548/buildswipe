@@ -1,7 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { Instrument_Sans, JetBrains_Mono } from "next/font/google";
+import { ClerkProvider } from "@clerk/nextjs";
 import { colorTokens } from "@/design/tokens";
+import { clerkAppearance } from "@/features/shell/clerk-appearance";
 import { locale, m } from "@/i18n";
+import { authMode } from "@/server/env";
 import "./globals.css";
 
 const instrumentSans = Instrument_Sans({
@@ -45,7 +48,22 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       dir={locale.dir}
       className={`${instrumentSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-bg text-body text-text">{children}</body>
+      <body className="min-h-full bg-bg text-body text-text">
+        {/* Clerk needs its keys: without them the app runs with sign-in switched off. */}
+        {authMode() === "clerk" ? (
+          <ClerkProvider
+            appearance={clerkAppearance}
+            signInUrl="/sign-in"
+            signUpUrl="/sign-up"
+            signInFallbackRedirectUrl="/"
+            signUpFallbackRedirectUrl="/"
+          >
+            {children}
+          </ClerkProvider>
+        ) : (
+          children
+        )}
+      </body>
     </html>
   );
 }

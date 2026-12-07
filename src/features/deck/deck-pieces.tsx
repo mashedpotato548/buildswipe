@@ -211,7 +211,7 @@ export function DeckLoading() {
   return (
     <div
       data-deck-root
-      className="mx-auto flex h-dvh w-full max-w-card flex-col px-2 pb-[max(16px,env(safe-area-inset-bottom))] pt-[env(safe-area-inset-top)]"
+      className="mx-auto flex h-full w-full max-w-card flex-col px-2 pb-[max(16px,env(safe-area-inset-bottom))]"
     >
       <div className="flex h-8 shrink-0 items-center">
         <Skeleton className="h-2 w-1/3" />

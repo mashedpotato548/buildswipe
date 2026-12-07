@@ -33,7 +33,7 @@ test.describe("dark mode", () => {
   test.use({ colorScheme: "dark" });
 
   test("follows the system automatically", async ({ page }) => {
-    await page.goto("/deck");
+    await page.goto("/sample");
     await expect(page.locator("body")).toHaveCSS("background-color", "rgb(12, 10, 9)");
     const card = page.locator(`${TOP_CARD} > div`).first();
     await expect(card).toHaveCSS("background-color", "rgb(23, 21, 20)");
@@ -44,11 +44,11 @@ test.describe("dark mode", () => {
 
 test.describe("installable app", () => {
   test("serves a manifest with icons and opens on the deck", async ({ page, request }) => {
-    await page.goto("/deck");
+    await page.goto("/sample");
     const href = await page.locator('link[rel="manifest"]').getAttribute("href");
     expect(href).toBeTruthy();
     const manifest = await (await request.get(href!)).json();
-    expect(manifest).toMatchObject({ name: "Atlas", display: "standalone", start_url: "/deck" });
+    expect(manifest).toMatchObject({ name: "BuildSwipe", display: "standalone", start_url: "/deck" });
     for (const icon of manifest.icons as Array<{ src: string }>) {
       const response = await request.get(icon.src);
       expect(response.status(), icon.src).toBe(200);
@@ -58,13 +58,9 @@ test.describe("installable app", () => {
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
   });
 
-  test("the home page opens the deck", async ({ page }) => {
-    await page.goto("/");
-    await expect(page).toHaveURL(/\/deck$/);
-  });
 
   test("the deck never scrolls the page", async ({ page }) => {
-    await page.goto("/deck");
+    await page.goto("/sample");
     await expect(page.locator(TOP_CARD)).toBeVisible();
     const overflows = await page.evaluate(
       () => document.documentElement.scrollHeight > window.innerHeight + 1,
@@ -104,7 +100,7 @@ test.describe("decision endpoint (sample)", () => {
   });
 
   test("sends basic security headers and is never indexed", async ({ request }) => {
-    const response = await request.get("/deck");
+    const response = await request.get("/sample");
     expect(response.headers()["x-content-type-options"]).toBe("nosniff");
     expect(response.headers()["x-frame-options"]).toBe("DENY");
     const robots = await (await request.get("/robots.txt")).text();

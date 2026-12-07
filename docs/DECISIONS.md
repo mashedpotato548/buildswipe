@@ -2,7 +2,7 @@
 
 Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits tirés des documentations portent leur niveau de vérification :
 
-- **[lu]** = page officielle lue directement le 6 décembre 2026 ;
+- **[lu]** = page officielle lue directement (le 6 décembre 2026 pour l'étape 1, le 7 décembre 2026 pour l'étape 2) ;
 - **[résumé]** = connu seulement par un résumé de moteur de recherche (le site était bloqué par le réseau de la session) : **à relire avant de s'appuyer dessus** ;
 - **[code]** = lu dans le code ou la documentation livrés avec la bibliothèque installée.
 
@@ -24,8 +24,40 @@ Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits ti
 | 12 | Playwright fixé à la version 1.63.0. | C'est la version du navigateur déjà installé dans les sessions de travail. |
 | 13 | Vidéos de démonstration : vraies captures d'un navigateur sur une petite application d'exemple (`public/demo/app`), en MP4 H.264 pour iPhone et Android. | Sert à l'étape 1 et au futur mode démonstration (6.13). « Open preview » des cartes d'exemple ouvre cette application. |
 | 14 | Garde-fou `claude-credentials.ts` : toute valeur ressemblant à un jeton Claude (`sk-ant-…`) est refusée par la route existante, avec tests. | Exigence 5.1 et 7. Le motif exact est à revérifier à l'étape 3. |
-| 15 | Région Vercel : Francfort (`fra1`) dans `vercel.json` **[résumé]**. | Au plus près du Maroc. |
-| 16 | Nom affiché : « Atlas » (nom de code), à un seul endroit (`src/i18n/messages/en.ts`). | Changement en une ligne. |
+| 15 | Région Vercel : Francfort (`fra1`) dans `vercel.json` **[lu]**, confirmée sur le site en ligne (la fonction répond depuis `fra1`). | Au plus près du Maroc. |
+| 16 | Nom affiché : « BuildSwipe » (choisi par le fondateur le 7 décembre 2026), à un seul endroit (`src/i18n/messages/en.ts`). | Changement en une ligne. |
+
+## 1 bis. Réponses du fondateur (7 décembre 2026)
+
+- **Tout gratuit pour l'instant** ; on verra plus tard s'il faut payer pour améliorer.
+- Dépôt GitHub à rendre **privé** (seul le fondateur peut le faire : la session n'a pas le droit de changer les réglages du dépôt).
+- **Rôles rangés dans notre base**, pas dans l'option payante de Clerk.
+- **Mode « abonnement » testé d'abord** ; la confirmation écrite d'Anthropic reste à obtenir avant tout client (section 2).
+- GitHub App et dépôt de démonstration : sous le **compte GitHub personnel gratuit** du fondateur (pas d'organisation à créer pour l'instant). À revoir au premier client.
+- Adresse du site : `https://buildswipe.vercel.app`. Rendu et fluidité de l'étape 1 validés.
+
+## 1 ter. Choix techniques de l'étape 2
+
+| # | Décision | Pourquoi |
+|---|---|---|
+| 17 | **Clerk sert uniquement à savoir qui est connecté** (compte, e-mail vérifié). Espaces de travail, membres, rôles et invitations vivent dans **notre** base. La fonction « Organizations » de Clerk n'est pas utilisée. | Les rôles personnalisés de Clerk coûtent 100 $/mois **[lu]**. Nos règles de permission sont ainsi testables sans Clerk, et on peut changer de fournisseur de connexion sans toucher aux données. |
+| 18 | Clerk en **instance « Development »** pour la phase de test. | Une instance « Production » exige un nom de domaine qui nous appartient ; `buildswipe.vercel.app` ne convient pas **[lu]**. Limites : 100 utilisateurs, 100 e-mails par mois, bandeau « Development mode », Clerk écrit « Never deploy a development environment to production ». **Avant le premier vrai client : acheter un domaine (≈ 10–15 $/an) et passer en instance Production.** |
+| 19 | **Invitations sans lien secret.** Une invitation = (espace, e-mail, rôle). Seule la personne connectée avec cet e-mail **vérifié** la voit et peut l'accepter. Valable 14 jours, annulable. | Rien à voler dans un e-mail transféré ; pas de jeton à stocker. L'e-mail est relu chez Clerk au moment d'accepter. |
+| 20 | E-mail d'invitation envoyé par Clerk (gratuit) « au mieux » ; si l'envoi échoue, l'écran dit à l'Admin de partager lui-même l'adresse du site. | Pas de service d'e-mail payant ni de domaine. Resend reste une option pour plus tard (clé + domaine nécessaires). |
+| 21 | **Isolation entre entreprises par construction** : tout service d'espace de travail exige un « Scope », un objet que seul `resolveScope` peut fabriquer après avoir vérifié l'appartenance. Chaque requête filtre par `org_id`. Un non-membre reçoit « introuvable » (404), comme si l'espace n'existait pas. | Exigence §7. Oublier le filtre devient une erreur de typage, pas une fuite. Tests : `tests/unit/server/tenant-isolation.test.ts`, `tests/e2e/security.spec.ts`. |
+| 22 | Permissions décrites une seule fois (`src/features/access/roles.ts`) et vérifiées **sur le serveur** dans chaque route et chaque page. L'interface ne fait que masquer. Un espace garde toujours au moins un Admin (verrou en base pendant le changement). | Exigence §7. |
+| 23 | Toutes les routes passent par une enveloppe unique (`src/server/http.ts`) : même origine obligatoire, corps JSON ≤ 16 Ko, **garde-fou jetons Claude avant tout**, session, validation stricte des champs, erreurs sans détail technique. Un test parcourt les fichiers de routes et échoue si l'une n'utilise pas l'enveloppe. | Une seule porte à surveiller. |
+| 24 | Base : pilote `pg` + adresse « pooled » de Neon + `attachDatabasePool` de Vercel **[lu]** ; Drizzle 0.45 (stable ; la 1.0 est encore en version candidate) ; migrations versionnées dans `drizzle/`, appliquées **à chaque déploiement** par `scripts/migrate.mjs` (ne fait rien sans base). | Recommandation actuelle de Neon avec Vercel. Les migrations ne dépendent d'aucune manipulation manuelle. |
+| 25 | Tests : vraie base Postgres en mémoire (PGlite) avec les vraies migrations ; les tests de bout en bout parlent à cette base par le vrai pilote. | Les tests d'isolation tournent sur du vrai SQL, sans compte externe. |
+| 26 | **Connexion de test** (`E2E_AUTH_SECRET`) : cookie signé qui remplace Clerk dans les tests. Refusée dès que l'application tourne sur Vercel, même si la variable y est posée par erreur. | Tester les rôles sans dépendre de Clerk. Test dédié sur le refus. |
+| 27 | Limites de fréquence stockées en base (créer un espace : 5/jour ; inviter : 30/h ; notification d'essai : 5/min ; enregistrer un appareil : 20/h). Journal d'audit en ajout seul dès maintenant (page de consultation à l'étape 8). | Exigence §7, sans service supplémentaire. |
+| 28 | **Notifications push** : nos propres clés (VAPID), bibliothèque `web-push`, aucun tiers payant. Une notification par changement d'état (clé unique en base) ; au-delà d'une dans la même minute, elles se regroupent en une seule. Heures calmes par utilisateur, dans son fuseau. Adresses d'envoi limitées aux services connus (Google, Mozilla, Microsoft, Apple). 8 appareils au plus par personne. | Exigence 6.11. La liste d'adresses empêche qu'on nous fasse appeler une adresse interne. |
+| 29 | Une notification retenue pendant les heures calmes **n'est pas renvoyée plus tard** ; le badge de l'application reste à jour. | Le plus simple. Rattrapage noté dans `PLUS_TARD.md`. |
+| 30 | **Page `/setup`** : affiche ce qui reste à brancher et fabrique la paire de clés de notification **dans le navigateur du fondateur**. Elle disparaît (404) une fois tout branché. | La clé privée ne passe ni par la discussion ni par notre serveur. |
+| 31 | `/sample` : le deck d'exemple, public. `/deck` et `/` redirigent selon la session. Sans connexion configurée, l'application le dit et renvoie vers l'exemple. | Le site reste utilisable tant que les comptes ne sont pas branchés. |
+| 32 | Le lien d'une notification (`?card=…`) ouvre le deck ; l'ouverture **sur la carte précise** viendra avec les vraies cartes (étape 7). | Il n'y a pas encore de vraie carte. |
+| 33 | Sécurité au niveau des lignes de Postgres (RLS) non utilisée. | Le « Scope » couvre le besoin ; RLS est un durcissement possible (`PLUS_TARD.md`). |
+| 34 | `npm audit` signale 4 alertes « modérées » dans un outil de développement (`drizzle-kit` → `esbuild`). | Non livré en production ; à réévaluer à la sortie de Drizzle 1.0. |
 
 ## 2. Faits vérifiés pour les étapes suivantes
 
@@ -52,13 +84,32 @@ Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits ti
 
 - Durée maximale d'une sandbox : 1 h (offre Hobby), 24 h (Pro) ; pause et reprise disponibles ; URL publique par port ; option pour exiger un jeton d'accès sur l'URL. **Tout ceci est à relire sur le site officiel avant l'étape 4.**
 
+### Clerk **[lu]** (7 décembre 2026)
+
+- Instance Development : 100 utilisateurs, 100 e-mails par mois (50 destinataires par jour la première semaine), session de 7 jours non réglable, badge « Secured by Clerk » non retirable en gratuit. Instance Production : domaine à soi obligatoire.
+- Offre gratuite « Organizations » : jusqu'à 20 membres par organisation ; rôles personnalisés = option à 100 $/mois. Non utilisée (décision 17).
+- Données hébergées aux États-Unis, sans choix de région.
+- Variables : `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`.
+
+### Neon **[lu]** (7 décembre 2026)
+
+- Offre Free : 100 projets, 100 heures de calcul par projet et par mois, 1 Go par projet, mise en veille après 5 minutes sans activité (première requête plus lente au réveil). Région Francfort disponible (`aws-eu-central-1`).
+- L'intégration « Neon-Managed » avec Vercel crée `DATABASE_URL` (pooled) et `DATABASE_URL_UNPOOLED` dans le projet Vercel.
+
+### Vercel **[lu]** (7 décembre 2026)
+
+- Hobby : fonction de 300 s au plus, tâche planifiée une fois par jour au plus, Blob 1 Go. Un dépôt privé d'un compte personnel se déploie sur Hobby. La production est publique, les aperçus de branche sont protégés par défaut.
+- La branche de production est la branche par défaut du dépôt : **chaque envoi sur cette branche met le site à jour.**
+- **Non vérifié** : la formulation exacte de l'interdiction d'usage commercial sur Hobby ; l'existence de la variable `VERCEL_PROJECT_PRODUCTION_URL` (l'application fonctionne sans, grâce à `APP_URL`).
+
 ## 3. Où sont stockées les données (pour le dossier loi 09-08)
 
 | Service | Données | Lieu | Vérification |
 |---|---|---|---|
-| Vercel | Application, journaux | Fonctions : Francfort (`fra1`) ; réseau mondial | [résumé] |
-| Neon | Base de données | Francfort (`aws-eu-central-1`), à choisir à la création | [résumé] |
-| Clerk | Comptes, e-mails, organisations | **États-Unis, pas d'option Europe** | [résumé] |
+| Vercel | Application, journaux | Fonctions : Francfort (`fra1`) ; réseau mondial | [lu] + constaté en ligne |
+| Neon | Base : espaces, membres (nom, e-mail), rôles, invitations, appareils abonnés aux notifications, journal d'audit | Francfort (`aws-eu-central-1`), à choisir à la création | [lu] |
+| Clerk | Comptes : e-mail, nom, mot de passe ou connexion sociale | **États-Unis, pas d'option Europe** | [lu] |
+| Services de notification (Google, Apple, Mozilla, Microsoft) | Titre, texte et lien de chaque notification, chiffrés de bout en bout jusqu'à l'appareil | Mondial, selon le navigateur de chaque utilisateur | [code] |
 | GitHub | Code, exécutions, secrets | États-Unis | [lu] |
 | Anthropic (API) | Texte des demandes et des diffs envoyés à l'IA | Routage mondial, pas d'option Europe | [lu] |
 | E2B | Code du dépôt et valeurs de test, le temps de l'aperçu | États-Unis par défaut ; Europe (Belgique) sur l'offre Pro, via le support | [résumé] |

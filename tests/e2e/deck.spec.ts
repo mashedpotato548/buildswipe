@@ -503,7 +503,7 @@ test.describe("a decision is never lost and never sent twice", () => {
 
     // It stays decided on the next visit, and is not sent again.
     await page.waitForFunction(
-      () => JSON.parse(localStorage.getItem("atlas.deck.v1") ?? "{}").done?.["demo-csv-export"] === "merge",
+      () => JSON.parse(localStorage.getItem("buildswipe.deck.v1") ?? "{}").done?.["demo-csv-export"] === "merge",
     );
     await page.reload();
     await expectTop(page, SAMPLE_IDS[1]);

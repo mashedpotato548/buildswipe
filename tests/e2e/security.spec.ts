@@ -1,0 +1,186 @@
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import {
+  acceptByApi,
+  cookieHeader,
+  createWorkspaceByApi,
+  inviteByApi,
+  person,
+  sessionFor,
+  signIn,
+  type Person,
+} from "./support/session";
+
+/** Two companies, each with its Admin. Alice (Acme) must get nothing from Globex. */
+async function twoCompanies(request: APIRequestContext) {
+  const alice = person("alice");
+  const bob = person("bob");
+  const acme = await createWorkspaceByApi(request, alice, "Acme");
+  const globex = await createWorkspaceByApi(request, bob, "Globex");
+  return { alice, bob, acme, globex };
+}
+
+const as = (who: Person) => ({ headers: cookieHeader(who) });
+
+test.describe("isolation between companies (PROMPT_MVP §7)", () => {
+  test("another company's pages answer as if they did not exist", async ({ page, context, request, baseURL }) => {
+    const { alice, acme, globex } = await twoCompanies(request);
+    await signIn(context, alice, baseURL!);
+    for (const section of ["", "/deck", "/team", "/settings", "/requests"]) {
+      await page.goto(`/w/${globex}${section}`);
+      await expect(page.getByTestId("not-found"), section).toBeVisible();
+      await expect(page.getByTestId("workspace-name")).toHaveCount(0);
+    }
+    // Exactly what a workspace that does not exist answers.
+    await page.goto("/w/no-such-company/team");
+    await expect(page.getByTestId("not-found")).toBeVisible();
+    // Her own still works.
+    await page.goto(`/w/${acme}/team`);
+    await expect(page.getByTestId("member")).toHaveCount(1);
+  });
+
+  test("another company's members and invitations cannot be read or changed", async ({ browser, request, baseURL }) => {
+    const { alice, bob, acme, globex } = await twoCompanies(request);
+    const theirInvitation = await inviteByApi(request, bob, globex, "carol@example.com", "validator");
+
+    // Bob's membership id, as only Bob's own screen shows it.
+    const bobPage = await sessionFor(browser, bob, baseURL!);
+    await bobPage.goto(`/w/${globex}/team`);
+    const bobMembership = await bobPage.getByTestId("member").getAttribute("data-member-id");
+    expect(bobMembership).toBeTruthy();
+
+    const attempts = [
+      // Straight at Globex.
+      request.post(`/api/w/${globex}/invitations`, { data: { email: "mole@example.com", role: "admin" }, ...as(alice) }),
+      request.delete(`/api/w/${globex}/invitations/${theirInvitation}`, as(alice)),
+      request.patch(`/api/w/${globex}/members/${bobMembership}`, { data: { role: "requester" }, ...as(alice) }),
+      request.delete(`/api/w/${globex}/members/${bobMembership}`, as(alice)),
+      // Through her own workspace, with Globex's ids.
+      request.delete(`/api/w/${acme}/invitations/${theirInvitation}`, as(alice)),
+      request.patch(`/api/w/${acme}/members/${bobMembership}`, { data: { role: "requester" }, ...as(alice) }),
+      request.delete(`/api/w/${acme}/members/${bobMembership}`, as(alice)),
+      // An invitation addressed to someone else.
+      request.post(`/api/invitations/${theirInvitation}/accept`, as(alice)),
+    ];
+    for (const response of await Promise.all(attempts)) {
+      expect(response.status(), response.url()).toBe(404);
+      expect(await response.json()).toEqual({ error: "notFound" });
+    }
+
+    // Nothing moved at Globex.
+    await bobPage.reload();
+    await expect(bobPage.getByTestId("member")).toHaveCount(1);
+    await expect(bobPage.getByTestId("member-role")).toHaveValue("admin");
+    await expect(bobPage.getByTestId("invitation")).toContainText("carol@example.com");
+    await bobPage.context().close();
+  });
+});
+
+test.describe("permissions are decided by the server", () => {
+  test("a Validator and a Requester cannot manage the team, whatever they send", async ({ request }) => {
+    const admin = person("admin");
+    const slug = await createWorkspaceByApi(request, admin, "Initech");
+    for (const role of ["validator", "requester"] as const) {
+      const member = person(role);
+      const invitation = await inviteByApi(request, admin, slug, member.email, role);
+      await acceptByApi(request, member, invitation);
+      const invite = await request.post(`/api/w/${slug}/invitations`, {
+        data: { email: "friend@example.com", role: "admin" },
+        ...as(member),
+      });
+      expect(invite.status(), role).toBe(403);
+      // A well-formed id of a member that is not theirs to touch.
+      const promote = await request.patch(`/api/w/${slug}/members/00000000-0000-4000-8000-000000000000`, {
+        data: { role: "admin" },
+        ...as(member),
+      });
+      expect(promote.status(), role).toBe(403);
+    }
+  });
+
+  test("nothing works without signing in", async ({ request }) => {
+    const calls = [
+      request.post("/api/orgs", { data: { name: "Ghost" } }),
+      request.post("/api/w/acme/invitations", { data: { email: "a@example.com", role: "admin" } }),
+      request.delete("/api/w/acme/members/00000000-0000-4000-8000-000000000000"),
+      request.post("/api/invitations/00000000-0000-4000-8000-000000000000/accept"),
+      request.put("/api/me/notifications", { data: { push: true, quietStart: null, quietEnd: null, timeZone: "UTC" } }),
+      request.post("/api/me/push-test"),
+    ];
+    for (const response of await Promise.all(calls)) expect(response.status(), response.url()).toBe(401);
+  });
+
+  test("a forged or tampered session is a signed-out visitor", async ({ request }) => {
+    const real = person("real");
+    const [payload] = real.cookie.split(".");
+    const forged = { headers: { cookie: `bs_test_session=${payload}.${"A".repeat(43)}` } };
+    expect((await request.post("/api/orgs", { data: { name: "Forged" }, ...forged })).status()).toBe(401);
+  });
+
+  test("a request sent from another site is refused", async ({ request }) => {
+    const admin = person("admin");
+    const response = await request.post("/api/orgs", {
+      data: { name: "From elsewhere" },
+      headers: { ...cookieHeader(admin), origin: "https://evil.example" },
+    });
+    expect(response.status()).toBe(403);
+  });
+
+  test("unknown fields and wrong shapes are refused", async ({ request }) => {
+    const admin = person("admin");
+    const slug = await createWorkspaceByApi(request, admin, "Shapes");
+    const bad = [
+      request.post("/api/orgs", { data: { name: "x", owner: "someone-else" }, ...as(admin) }),
+      request.post(`/api/w/${slug}/invitations`, { data: { email: "a@example.com", role: "owner" }, ...as(admin) }),
+      request.post(`/api/w/${slug}/invitations`, { data: { email: "not-an-email", role: "admin" }, ...as(admin) }),
+      request.put("/api/me/notifications", { data: { push: true, quietStart: 2000, quietEnd: 10, timeZone: "UTC" }, ...as(admin) }),
+      request.put("/api/me/notifications", { data: { push: true, quietStart: 60, quietEnd: 120, timeZone: "Mars/Olympus" }, ...as(admin) }),
+      request.post("/api/me/push-subscriptions", {
+        // Our server must never be made to call an address chosen by a user.
+        data: { endpoint: "https://internal.example/hook", keys: { p256dh: "abc", auth: "def" } },
+        ...as(admin),
+      }),
+    ];
+    for (const response of await Promise.all(bad)) expect(response.status(), response.url()).toBe(400);
+  });
+});
+
+test.describe("no Claude credential passes through the app (PROMPT_MVP §5.1, §7)", () => {
+  const token = `sk-ant-oat01-${"Ab3_".repeat(12)}`;
+
+  test("every route that accepts input refuses a value shaped like a Claude token", async ({ request }) => {
+    const admin = person("admin");
+    const slug = await createWorkspaceByApi(request, admin, "Guarded");
+    const id = "00000000-0000-4000-8000-000000000000";
+    const targets: Array<[method: "post" | "put" | "patch" | "delete", path: string]> = [
+      ["post", "/api/orgs"],
+      ["post", `/api/w/${slug}/invitations`],
+      ["delete", `/api/w/${slug}/invitations/${id}`],
+      ["patch", `/api/w/${slug}/members/${id}`],
+      ["delete", `/api/w/${slug}/members/${id}`],
+      ["post", `/api/invitations/${id}/accept`],
+      ["put", "/api/me/notifications"],
+      ["post", "/api/me/push-subscriptions"],
+      ["delete", "/api/me/push-subscriptions"],
+      ["post", "/api/me/push-test"],
+    ];
+    for (const [method, path] of targets) {
+      // In a field the route knows, and hidden deep in one it does not.
+      for (const data of [{ name: token, email: token, endpoint: token }, { note: { deep: [`key: ${token}`] } }]) {
+        const response = await request[method](path, { data, ...as(admin) });
+        expect(response.status(), `${method} ${path}`).toBe(422);
+        expect(await response.json()).toEqual({ error: "credentialRejected" });
+      }
+      // Signed out, the answer is the same: the value is refused before anything else.
+      expect((await request[method](path, { data: { name: token } })).status(), `${method} ${path}`).toBe(422);
+    }
+  });
+
+  test("the workspace name field refuses a token in the interface too", async ({ page, context, baseURL }) => {
+    await signIn(context, person("pasting"), baseURL!);
+    await page.goto("/welcome");
+    await page.getByTestId("workspace-name-input").fill(token.slice(0, 60));
+    await page.getByTestId("create-workspace").click();
+    await expect(page.getByText("This looks like a Claude key. Never paste one into BuildSwipe.")).toBeVisible();
+    await expect(page).toHaveURL(/\/welcome$/);
+  });
+});

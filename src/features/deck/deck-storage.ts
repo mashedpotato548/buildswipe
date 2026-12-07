@@ -6,7 +6,7 @@ import { REJECT_REASONS } from "./types";
  * closed tab or a lost connection. Anything unreadable is ignored rather than
  * trusted.
  */
-const KEY = "atlas.deck.v1";
+const KEY = "buildswipe.deck.v1";
 
 const ACTIONS = new Set(["merge", "reject", "changes"]);
 const REASONS = new Set<string>(REJECT_REASONS);
