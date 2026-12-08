@@ -40,23 +40,25 @@ brief is `docs/PROMPT_MVP.md`; decisions and verified facts are in
 | `npm run test` | Unit tests (Vitest, `tests/unit`), Postgres in memory (PGlite) |
 | `npm run test:e2e` | End-to-end tests (Playwright, `tests/e2e`), builds first, phone + desktop |
 | `npm run check` | All of the above |
+| `npm run test:sandbox` | Runs `demo-repo` in the stand-in sandbox (real PostgreSQL, install, build); slow, not part of `check` |
+| `node e2b/template.mjs` | Builds the E2B sandbox template (needs `E2B_API_KEY`; never run yet) |
 | `npm run db:generate` | Write a new migration into `drizzle/` after editing the schema |
 | `node scripts/demo-qa/record.mjs` | Re-record the sample QA videos |
 
 All four checks must be green before a commit. The session branch is the
 repository's default branch: **every push deploys to production on Vercel**.
 
-## Stack (versions verified 2026-12-07)
+## Stack (versions verified 2026-12-08)
 
 Next.js 16.5 (App Router, Cache Components on, Turbopack) · React 19.3 ·
 TypeScript strict · Tailwind CSS 4.3 · Base UI 1.9 (the primitives under
 shadcn/ui) · Motion 15 · lucide-react · Clerk 7 (identity only, Development
 instance) · Postgres on Neon through `pg` · Drizzle ORM 0.45 · zod ·
 `web-push` with our own VAPID keys · our own GitHub App through a small
-fetch client (no Octokit) · Vitest 5 · Playwright 1.63 (pinned to the browser
+fetch client (no Octokit) · `e2b` 2.67 behind `src/server/sandbox` · Vitest 5 · Playwright 1.63 (pinned to the browser
 installed in the cloud sessions).
 
-Not yet wired (later steps): E2B, Vercel Blob, Anthropic API, Resend.
+Not yet wired (later steps): Vercel Blob, Anthropic API, Resend.
 
 The founder does every manual task (accounts, keys, GitHub clicks) at the END
 of development: build each step against the stand-ins in `tests/support`,
@@ -88,6 +90,8 @@ src/features/github/     pure: workflow file templates, secret names,
                          checklist, reading a run, App manifest
 src/features/repos/      repositories list and connection checklist
 src/features/claude/     the "Connect Claude" guide
+src/features/preview/     preview: configuration format, phases, the scripts
+                         run inside a sandbox, the gate, the setup screen
 src/features/setup/      key generator, GitHub App creation
 src/features/shell/      app bar, page frame, pending badge
 src/i18n/                every user-facing string (English; FR/AR later)
@@ -99,13 +103,20 @@ src/server/              server only
   http.ts, http-core.ts  route(): origin, size, credential guard, auth, zod
   secrets.ts             APP_SECRET → one derived key per purpose; signed tokens
   github/                GitHub client, webhook signature, manifest conversion
+  sandbox/               SandboxProvider: E2B, and a local stand-in (tests)
+  crypto.ts              seal/unseal (AES-256-GCM, bound to a context)
+  run-http.ts            runRoute(): callbacks from our workflow runs
   services/              orgs, members, invitations, push, notify, audit,
-                         repos, github-connect, github-webhooks, claude-links
+                         repos, github-connect, github-webhooks, claude-links,
+                         preview-config, previews, workflow-jobs
   db/                    Drizzle schema and client
 drizzle/                 versioned SQL migrations
 public/sw.js             service worker (push only)
 tests/unit, tests/e2e    tests
-tests/support/           test database, stand-in GitHub (fake-github.mjs)
+tests/support/           test database, stand-in GitHub (fake-github.mjs),
+                         stand-in sandbox helpers, fixtures/tiny-app
+tests/sandbox/           slow run of demo-repo in the stand-in sandbox
+e2b/template.mjs         the E2B template (Node, Python, PHP, Postgres, Redis)
 demo-repo/               the demo customer app ("Atlas Trading"); a separate
                          project, to be pushed to its own repository later
 docs/                    brief, decisions, journal, accounts, later ideas
@@ -151,6 +162,26 @@ docs/                    brief, decisions, journal, accounts, later ideas
   whenever `VERCEL` is set.
 - End-to-end tests start two apps: the configured one (port 3210) and one
   with nothing configured (port 3211, `tests/e2e/setup.spec.ts`).
+
+## Preview rules — enforced by tests
+
+- Sandboxes are reached only through `SandboxProvider`. The local stand-in
+  (`SANDBOX_PROVIDER=local`) is ignored whenever `VERCEL` is set.
+- No long process: `advancePreview` moves a preview one step per poll, with a
+  compare-and-set on `phase`. Never wait for a sandbox inside a request.
+- Test values are sealed (`seal("preview-values", …)`), never returned to the
+  browser, and decrypted only to write the env file of that repository's
+  sandbox. Any change to the configuration or a value voids `healthy`.
+- Logs go through `cleanLog` (test values and generated secrets masked)
+  before they are stored or sent to the agent.
+- A preview is opened only through `enterPreview` (member of the workspace →
+  60-second signed link → the gate's cookie). The app port must stay closed
+  to the outside; if closing it fails, the preview fails.
+- A static GET route (no `[param]`) must call `await connection()` first or
+  Next.js tries it at build time (`runRoute` does).
+- The configuration agent only gets `Read,Glob,Grep`; its answer is parsed by
+  `parsePreviewConfig` before anything is stored. Workflow callbacks go
+  through `runRoute` (run token: one job, 30 minutes).
 
 ## Design rules (brief §5.2) — enforced by tests
 

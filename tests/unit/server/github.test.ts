@@ -29,6 +29,7 @@ import { addUser, createTestDb, twoCompanies } from "../../support/test-db";
 const code = (error: unknown) => (error instanceof AppError ? error.code : error);
 const rejectsWith = (expected: string) => (error: unknown) => code(error) === expected;
 const SLUG = TEST_GITHUB_APP.slug;
+const APP = { slug: SLUG, url: "https://buildswipe.test" };
 
 describe("GitHub connection", () => {
   let db: Db;
@@ -78,7 +79,7 @@ describe("GitHub connection", () => {
   async function readyRepo(secrets: Array<string | { name: string; valid: boolean }> = []) {
     fake.addAccount({ login: "alice-gh", repos: [{ name: "shop", secrets }] });
     const repo = await connect(world.alice, acme, "alice-gh", "alice-gh/shop");
-    await proposeSetup(db, github, SLUG, acme, repo.id);
+    await proposeSetup(db, github, APP, acme, repo.id);
     fake.mergePull("alice-gh/shop", 1);
     return repo;
   }
@@ -185,7 +186,7 @@ describe("GitHub connection", () => {
         getRepo(db, acme, erp.id),
         repoStatus(db, github, acme, erp.id),
         disconnectRepo(db, acme, erp.id),
-        proposeSetup(db, github, SLUG, acme, erp.id),
+        proposeSetup(db, github, APP, acme, erp.id),
         saveSecretName(db, acme, erp.id, "CLAUDE_TOKEN_ALICE"),
         runClaudeTest(db, github, acme, erp.id),
         myClaudeLink(db, github, acme, erp.id),
@@ -219,10 +220,10 @@ describe("GitHub connection", () => {
 
       let status = await repoStatus(db, github, acme, repo.id);
       const states = () => Object.fromEntries(status.checklist.map((item) => [item.key, item.state]));
-      expect(states()).toEqual({ app: "done", workflows: "todo", claude: "todo", preview: "later", branch: "done" });
+      expect(states()).toEqual({ app: "done", workflows: "todo", claude: "todo", preview: "advice", branch: "done" });
 
-      const first = await proposeSetup(db, github, SLUG, acme, repo.id);
-      const again = await proposeSetup(db, github, SLUG, acme, repo.id);
+      const first = await proposeSetup(db, github, APP, acme, repo.id);
+      const again = await proposeSetup(db, github, APP, acme, repo.id);
       expect(again.url).toBe(first.url);
       const onGitHub = fake.repo("alice-gh/shop");
       expect(onGitHub.pulls).toHaveLength(1);
@@ -253,11 +254,11 @@ describe("GitHub connection", () => {
       fake.addAccount({ login: "alice-gh", repos: [{ name: "shop" }] });
       const repo = await connect(world.alice, acme, "alice-gh", "alice-gh/shop");
       const { scope: validator } = await addMember(acme, "vera", "validator");
-      await expect(proposeSetup(db, github, SLUG, validator, repo.id)).rejects.toSatisfy(rejectsWith("forbidden"));
+      await expect(proposeSetup(db, github, APP, validator, repo.id)).rejects.toSatisfy(rejectsWith("forbidden"));
       await expect(disconnectRepo(db, validator, repo.id)).rejects.toSatisfy(rejectsWith("forbidden"));
 
-      for (let i = 0; i < RATE_RULES.proposeSetup.limit; i += 1) await proposeSetup(db, github, SLUG, acme, repo.id);
-      await expect(proposeSetup(db, github, SLUG, acme, repo.id)).rejects.toSatisfy(rejectsWith("rateLimited"));
+      for (let i = 0; i < RATE_RULES.proposeSetup.limit; i += 1) await proposeSetup(db, github, APP, acme, repo.id);
+      await expect(proposeSetup(db, github, APP, acme, repo.id)).rejects.toSatisfy(rejectsWith("rateLimited"));
     });
 
     it("shows the App as not installed when GitHub no longer lets us in", async () => {
@@ -437,7 +438,7 @@ describe("GitHub connection", () => {
     it("stores nothing free-form from a payload, so a token written in a pull request never reaches our database", async () => {
       fake.addAccount({ login: "alice-gh", repos: [{ name: "shop" }] });
       const shop = await connect(world.alice, acme, "alice-gh", "alice-gh/shop");
-      const { url } = await proposeSetup(db, github, SLUG, acme, shop.id);
+      const { url } = await proposeSetup(db, github, APP, acme, shop.id);
       const number = Number(url.split("/").at(-1));
       const token = `sk-ant-oat01-${"Ab3_".repeat(12)}`;
       const result = await handleDelivery(db, github, {

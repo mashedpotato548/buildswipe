@@ -41,3 +41,8 @@ export function Input({ className, ...props }: ComponentProps<"input">) {
 export function Select({ className, fit = false, ...props }: ComponentProps<"select"> & { fit?: boolean }) {
   return <select className={cn(control, "pe-1", fit ? "shrink-0" : "w-full", className)} {...props} />;
 }
+
+/** Several short lines (one command per line). Grows with its rows, never scrolls sideways. */
+export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
+  return <textarea className={cn(control, "h-auto w-full resize-y py-1", className)} {...props} />;
+}

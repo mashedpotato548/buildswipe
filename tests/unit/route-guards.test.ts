@@ -28,7 +28,7 @@ describe("every API route goes through the guards", () => {
   const files = routeFiles("src/app/api");
 
   it("finds the routes", () => {
-    expect(files.length).toBeGreaterThanOrEqual(18);
+    expect(files.length).toBeGreaterThanOrEqual(25);
   });
 
   it.each(files)("%s", (file) => {
@@ -39,7 +39,8 @@ describe("every API route goes through the guards", () => {
       expect(signature, "the signature is checked before the body is parsed").toBeLessThan(source.indexOf("JSON.parse("));
       return;
     }
-    const usesWrapper = /from "@\/server\/http"/.test(source) && /=\s*route[<(]/.test(source);
+    // route(): a signed-in browser. runRoute(): one of our workflow runs, with its run token.
+    const usesWrapper = /from "@\/server\/(http|run-http)"/.test(source) && /=\s*(route|runRoute)[<(]/.test(source);
     // readJsonBody() is the guard the wrapper itself uses (src/server/http-core.ts).
     const guardsItself = source.includes("containsClaudeCredential(") || source.includes("readJsonBody(");
     expect(usesWrapper || guardsItself).toBe(true);
@@ -47,7 +48,7 @@ describe("every API route goes through the guards", () => {
     const handlers = [...source.matchAll(/export (?:const|async function) (GET|POST|PUT|PATCH|DELETE)\b([^\n]*)/g)];
     expect(handlers.length).toBeGreaterThan(0);
     for (const [, method, rest] of handlers) {
-      expect(guardsItself || /=\s*route[<(]/.test(rest ?? ""), `${file} ${method}`).toBe(true);
+      expect(guardsItself || /=\s*(route|runRoute)[<(]/.test(rest ?? ""), `${file} ${method}`).toBe(true);
     }
   });
 

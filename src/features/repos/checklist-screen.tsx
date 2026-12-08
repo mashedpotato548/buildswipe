@@ -222,7 +222,17 @@ export function ChecklistScreen({
         </Line>
 
         <Line item="preview" state={state("preview")} title={t.preview.title}>
-          <p className="text-muted">{t.preview.body}</p>
+          <p className="text-muted">{state("preview") === "done" ? t.preview.done : t.preview.body}</p>
+          <div>
+            <Link
+              href={`/w/${slug}/repos/${status.id}/preview`}
+              // The next thing to do once nothing that blocks is left.
+              className={buttonClass(state("preview") !== "done" && firstTodo === undefined && !waitingForMerge ? "primary" : "secondary")}
+              data-testid="open-preview-setup"
+            >
+              {state("preview") === "done" ? t.preview.review : t.preview.open}
+            </Link>
+          </div>
         </Line>
 
         <Line item="branch" state={state("branch")} title={t.branch.title}>

@@ -33,11 +33,11 @@ export function isSameOrigin(request: Request): boolean {
  * `credentialRejected` when any key or value looks like a Claude credential:
  * none may ever pass through this application (PROMPT_MVP §5.1 and §7).
  */
-export async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
+export async function readJsonBody(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   const declared = Number(request.headers.get("content-length") ?? 0);
-  if (declared > MAX_BODY_BYTES) throw new AppError("invalid");
+  if (declared > maxBytes) throw new AppError("invalid");
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) throw new AppError("invalid");
+  if (text.length > maxBytes) throw new AppError("invalid");
   let parsed: unknown;
   try {
     parsed = text.length === 0 ? {} : JSON.parse(text);

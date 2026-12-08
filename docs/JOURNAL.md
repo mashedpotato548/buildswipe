@@ -143,3 +143,52 @@ Pour reprendre après une interruption : lire `CLAUDE.md`, puis la dernière ent
 - `/setup` était figée à la construction : elle lit maintenant ses réglages à chaque visite (`await connection()`).
 - Dans les tests, `toHaveAttribute` passe sur un contenu déjà reçu mais pas encore affiché : pour une capture d'écran, attendre `toBeVisible`.
 - Une page qui lit `process.env` ailleurs que dans `src/server/env.ts` est une erreur de convention : tout passe par ce fichier (`githubUrls()` pour les adresses de GitHub).
+
+## Session 4 — 8 décembre 2026 (étape 4)
+
+### État
+
+- **Étape 3, version en ligne contrôlée** (8 décembre, 09 h 32 UTC, par une session auxiliaire, sur `https://buildswipe.vercel.app`) : `/setup` répond avec ses lignes « Missing » et ses deux boutons ; « Generate keys » affiche quatre lignes dont `APP_URL=https://buildswipe.vercel.app` ; le formulaire de création de la GitHub App pointe vers `github.com/settings/apps/new` ; le webhook répond « non configuré » (503) tant que les clés manquent ; un code en forme de jeton Claude est refusé (422) ; `/sample` et `/` fonctionnent ; les fonctions tournent à Francfort (`fra1`).
+- **Étape 4 : construite et testée ici, sandbox comprise, mais avec une sandbox de remplacement locale. Rien n'a tourné sur le vrai E2B ni sur le vrai GitHub.**
+
+### Ce qui existe
+
+- **Écran « Preview »** d'un dépôt (`/w/<espace>/repos/<dépôt>/preview`, Admin seulement), ouvert depuis la liste de contrôle par « Set up preview » :
+  - avertissement permanent « Use test values only. Never production secrets or production data. » ;
+  - **« Analyse the repository »** : lance l'agent de configuration dans GitHub Actions du client (secret Claude de l'Admin, lecture seule) ; sa proposition arrive dans le formulaire ; en cas d'échec, une phrase dit pourquoi (secret absent, pas de réponse, réponse illisible…) ;
+  - **formulaire de revue** : environnement, dossier, commandes, port, services, variables ; chaque **valeur de test** se saisit dans un champ masqué, est chiffrée et n'est plus jamais affichée ; on peut aussi tout écrire à la main ;
+  - dépôt **non adapté** : dit clairement, avec la raison de l'agent et « Preview it anyway » ;
+  - **« Test preview »** : huit étapes suivies en direct (toutes les 5 secondes) avec leurs journaux, verdict « Healthy » ou « Failed », **« Open preview »**, **« Ask the agent to fix »** (renvoie les journaux masqués à l'agent), « Stop ».
+- **Page d'ouverture d'un aperçu** (`/w/<espace>/previews/<id>`) : vérifie que la personne est membre, affiche « Waking up preview… » si la sandbox dormait, puis envoie vers l'aperçu par un lien valable 60 secondes.
+- **La « porte »** devant chaque aperçu, les limites (3 sandboxes par entreprise, plafonds par heure), le chiffrement des valeurs de test, le masquage des journaux : décisions 51 à 65.
+- **Fichiers de workflow version 2** : nouvelle tâche `preview-config`. Les dépôts déjà branchés voient « à mettre à jour » et reçoivent la version 2 par pull request.
+- **Gabarit de sandbox** `e2b/template.mjs` (Node 20/22/24, Python, PHP, PostgreSQL, Redis, Git).
+- Base : 5 nouvelles tables (`workflow_jobs`, `preview_configs`, `preview_values`, `previews`, `preview_logs`). Sept nouvelles routes.
+
+### Vérifié ici
+
+- `npm run check` vert : typage, lint, 274 tests unitaires, 190 tests de bout en bout (téléphone + ordinateur ; 4 ignorés comme avant).
+- **L'application de démonstration démarre de bout en bout dans la sandbox de remplacement** (`npm run test:sandbox`) : récupération du code, vrai PostgreSQL, installation, migrations, données d'exemple, construction, démarrage, puis réponse « Atlas » à travers la porte.
+- Dans un vrai navigateur, téléphone et ordinateur : analyse → proposition → saisie d'une valeur de test → test → « Healthy » → ouverture à travers la porte ; échec au démarrage → journaux → « Ask the agent to fix » → nouvelle proposition ; agent en échec ; dépôt non adapté et configuration à la main.
+- Sécurité : sans lien signé la porte répond « refusé » ; un lien déjà utilisé ou un cookie falsifié est refusé ; une autre entreprise reçoit « introuvable » sur chaque route et chaque page d'aperçu ; seul l'Admin lit et change la configuration (un Validator peut seulement ouvrir l'aperçu de test, un Requester rien) ; une valeur de test n'apparaît dans aucune réponse ni aucun journal ; un jeton en forme de clé Claude est refusé partout (y compris dans la réponse de l'agent) ; un jeton de tâche ne sert qu'à sa tâche, une seule fois, pendant 30 minutes ; la 4ᵉ sandbox d'une entreprise est refusée.
+- Captures d'écran des huit états de l'écran regardées (téléphone et ordinateur).
+- La commande du gabarit qui télécharge Node et vérifie son empreinte a été exécutée ici (Node 22.23.5).
+
+### À vérifier avec les vrais comptes (rien de ceci n'a tourné en vrai)
+
+1. **Tout E2B** : création, pause, réveil, destruction d'une sandbox ; construction du gabarit ; que la règle de pare-feu qui ferme le port de l'application est permise dans une sandbox (sinon l'aperçu échoue proprement et il faut le repli de `PLUS_TARD.md`) ; forme de l'adresse publique ; limites et prix de l'offre gratuite.
+2. **Une vraie exécution de la tâche `preview-config`** : l'écriture de `--json-schema` dans `claude_args`, le refus des outils, le masquage du jeton de tâche dans les journaux GitHub, la lecture de la consigne par l'agent.
+3. La qualité de la proposition de l'agent sur le dépôt de démonstration (ici, la réponse de l'agent est jouée par les tests).
+4. Les points 1 à 6 de la session 3 restent ouverts.
+
+### Prochaine étape
+
+Étape 5 : la demande (écran du Requester, fiche rédigée par l'IA avec notre clé Anthropic), l'agent de code jusqu'à la pull request, l'aperçu par demande.
+
+### Pièges rencontrés
+
+- `e2b.dev` (site et documentation) est bloqué depuis les sessions, même élargies : les faits E2B viennent des fichiers de types du paquet `e2b`.
+- Une route GET sans segment dynamique (`/api/runs/context`) est essayée à la construction : sans `await connection()`, Next.js journalise une erreur.
+- La sandbox de remplacement démarre avec un environnement vide : pour `npm ci` derrière le proxy des sessions, passer les **noms** des variables de proxy par `LOCAL_SANDBOX_PASS_ENV`.
+- En bash, `set -e` est ignoré dans un bloc suivi de `||` : utiliser un sous-shell puis tester `$?`.
+- Les valeurs passées par `env:` à une étape GitHub sont affichées avant d'être masquées : masquer le jeton dans une première étape qui le lit dans le fichier d'événement.

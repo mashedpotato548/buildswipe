@@ -108,7 +108,7 @@ export class FakeGitHub {
   }
 
   /** Lets the queued run play out, as GitHub Actions would with our workflow file. */
-  finishRun(runId) {
+  finishRun(runId, { agentOk = true, exchangeOk = true } = {}) {
     const run = this.runs.get(runId);
     if (!run) throw new Error("fake GitHub: no such run");
     const repo = [...this.repos.values()].find((candidate) => candidate.id === run.repositoryId);
@@ -127,9 +127,22 @@ export class FakeGitHub {
         step("Run actions/checkout@v6", true) &&
         step("Ask Claude to answer", !repo.badSecrets.has(name));
     }
+    if (mode === "preview-config") {
+      // The stand-in does not call BuildSwipe: the test posts the agent's answer itself, with run.inputs.run_token.
+      const name = credentialMode === "api_key" ? "ANTHROPIC_API_KEY" : secret;
+      ok =
+        step("Hide the run token", true) &&
+        step("Check the secret name", credentialMode === "api_key" || /^CLAUDE_TOKEN_/.test(secret)) &&
+        step("Check the secret exists", repo.secrets.has(name)) &&
+        step("Run actions/checkout@v6", true) &&
+        step("Fetch the task from BuildSwipe", exchangeOk) &&
+        step("Analyse the repository", agentOk && !repo.badSecrets.has(name)) &&
+        step("Send the configuration to BuildSwipe", exchangeOk);
+    }
     run.status = "completed";
     run.conclusion = ok ? "success" : "failure";
-    run.jobs = [{ id: id(), name: "Claude connection test", status: "completed", conclusion: run.conclusion, steps }];
+    const jobName = mode === "preview-config" ? "Preview configuration" : "Claude connection test";
+    run.jobs = [{ id: id(), name: jobName, status: "completed", conclusion: run.conclusion, steps }];
     return {
       action: "completed",
       workflow_run: {

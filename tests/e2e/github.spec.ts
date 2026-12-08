@@ -54,7 +54,7 @@ test.describe("connecting a repository (PROMPT_MVP §6.2)", () => {
     await expect(page.getByTestId("check-app")).toHaveAttribute("data-state", "done");
     await expect(page.getByTestId("check-workflows")).toHaveAttribute("data-state", "todo");
     await expect(page.getByTestId("check-claude")).toHaveAttribute("data-state", "todo");
-    await expect(page.getByTestId("check-preview")).toHaveAttribute("data-state", "later");
+    await expect(page.getByTestId("check-preview")).toHaveAttribute("data-state", "advice");
     await expect(page.getByTestId("check-branch")).toHaveAttribute("data-state", "advice");
     await expect(page.getByTestId("checklist")).toHaveAttribute("data-ready", "false");
 

@@ -46,7 +46,7 @@ Vous avez choisi de tout faire à la fin. Le moment venu, je vous donnerai ces �
 | 8 | Créer le dépôt vide `buildswipe-demo` | 8 | 3 min | à faire |
 | 9 | Créer votre compte et votre espace dans BuildSwipe, brancher le dépôt de démonstration | 9 | 5 min | à faire |
 | 10 | Connecter votre abonnement Claude et lancer le test | 10 | 10 min | à faire |
-| 11 | Créer le compte E2B et poser sa clé | 11 | 5 min | à faire (étape 4) |
+| 11 | Créer le compte E2B, me confier la clé par formulaire pour fabriquer le gabarit, la poser dans Vercel | 11 | 10 min | à faire |
 | 12 | Créer le compte Anthropic Console, acheter 5 $ de crédit, poser la clé | 12 | 5 min | à faire (étape 5) |
 
 Les libellés des boutons de GitHub, Neon, Clerk et Vercel sont repris de leurs documentations ; je ne les ai pas cliqués moi-même.
@@ -164,7 +164,13 @@ L'écran **Connect Claude** de BuildSwipe vous guide pas à pas (installer Claud
 ## 11. E2B — pour l'étape 4
 
 1. Ouvrez <https://e2b.dev> et cliquez **Sign up** (connexion avec GitHub).
-2. Restez sur l'offre **Hobby**.
+2. Restez sur l'offre **Hobby** (gratuite).
+3. Dans le tableau de bord d'E2B, ouvrez la page des clés (**API Keys**) et créez une clé.
+4. Je vous ouvrirai alors un **formulaire sécurisé** pour me la confier le temps de fabriquer le « gabarit » (l'image qui contient Node, Python, PHP, PostgreSQL, Redis et Git). Ne la collez jamais dans notre discussion.
+5. Posez la même clé dans Vercel sous le nom `E2B_API_KEY`, puis redéployez (section 6).
+6. Dans BuildSwipe, sur la page du dépôt de démonstration : **Propose setup** (les fichiers de workflow passent en version 2), fusionnez la pull request sur GitHub, puis **Set up preview** → **Analyse the repository** → relisez → **Test preview**.
+
+Les libellés d'E2B ne sont pas vérifiés : leur site n'est pas lisible depuis mes sessions.
 
 ## 12. Anthropic Console — pour l'étape 5
 

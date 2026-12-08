@@ -81,6 +81,26 @@ Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits ti
 | 49 | **Prévu pour l'étape 5** : l'agent Claude tournera avec un jeton GitHub **en lecture seule** ; une étape distincte et fixe du workflow poussera la branche et ouvrira la pull request avec un jeton court, limité au dépôt, sans la permission « workflows ». | La CI du client se déclenche (un envoi fait avec le jeton par défaut ne la déclenche pas **[lu]**), l'agent ne détient jamais de jeton d'écriture, et il ne peut pas modifier les workflows du client. |
 | 50 | Tests : un **faux GitHub** écrit d'après la documentation (il refuse un appel fait avec trop peu de permissions, comme le vrai) ; les tests de bout en bout démarrent aussi une deuxième copie de l'application **sans aucun réglage**, pour essayer `/setup` comme au premier jour. | Tout l'étage GitHub est essayé sans compte. Ce n'est pas GitHub : voir « non vérifié » dans le journal. |
 
+## 1 quinquies. Choix techniques de l'étape 4
+
+| # | Choix | Pourquoi |
+|---|---|---|
+| 51 | **L'aperçu passe par une interface « fournisseur de sandbox »** (`src/server/sandbox/types.ts`) avec deux réalisations : E2B (production) et un remplaçant local qui lance de vrais processus dans un dossier (tests uniquement, ignoré sur Vercel). | E2B n'est pas joignable depuis les sessions de développement : tout le reste (scripts, « porte », délais, limites) est essayé pour de vrai, et un changement de fournisseur (Daytona) ne toucherait qu'un fichier. |
+| 52 | **Aucun processus long chez nous.** Le serveur dépose deux scripts dans la sandbox (récupérer le code, puis services → installation → base et données → construction → démarrage → attente d'une réponse), qui tournent seuls et écrivent leur état dans un fichier. Chaque rafraîchissement de l'écran (5 s) lit cet état et fait avancer l'aperçu d'un cran. | Brief §4 : rien ne tourne plus de quelques secondes sur Vercel. Deux écrans ouverts en même temps ne lancent rien en double (mise à jour conditionnelle). |
+| 53 | Délais : 25 minutes au plus pour démarrer (sinon « Timed out ») ; mise en pause après 15 minutes sans visite ; destruction après 7 jours ; un aperçu sans sandbox après 2 minutes est déclaré en échec. | Brief §6.6. |
+| 54 | **La configuration est un JSON strict** (`src/features/preview/config.ts`) : environnement d'exécution (Node 20/22/24, Python, PHP), dossier, commandes d'installation / base et données / construction / démarrage, port, chemin de santé, services (PostgreSQL, Redis), variables. Chaque variable a une origine : valeur fixe (non secrète), valeur fabriquée dans la sandbox (adresse de la base, de Redis, de l'aperçu, secret aléatoire), **valeur de test à saisir**, ou désactivée. | Un seul format relu par le CTO, par l'agent et par les scripts ; rien d'autre n'est accepté. |
+| 55 | **L'agent de configuration tourne dans GitHub Actions du client**, avec le secret Claude de l'Admin, dans notre fichier de workflow **version 2** (tâche `preview-config`). Il n'a que les outils de lecture (`Read`, `Glob`, `Grep`) ; pas de commande, pas d'écriture, pas d'accès au web. Sa réponse est contrainte par un schéma JSON et **revalidée chez nous** avant d'être enregistrée comme « proposition de l'agent ». | Brief §6.3 et §7 : le contenu du dépôt est une donnée non fiable. Un dépôt piégé peut au pire produire une mauvaise proposition, que le CTO relit avant tout test. |
+| 56 | **Jeton de tâche** : chaque exécution reçoit un jeton signé, valable 30 minutes, lié à **une seule tâche**. Le workflow s'en sert pour lire sa consigne (`GET /api/runs/context`) et rendre sa réponse (`POST /api/runs/result`) ; une réponse n'est acceptée qu'une fois. Le jeton est masqué dans les journaux GitHub dès la première étape. | Brief §6.5 (« jeton signé à courte durée, lié à une seule demande »). Servira tel quel à l'agent de code (étape 5). |
+| 57 | **Valeurs de test** : chiffrées une par une (AES-256-GCM, clé dérivée d'`APP_SECRET`, liées au dépôt et au nom de la variable), jamais renvoyées au navigateur (l'écran sait seulement « saisie » ou « manquante »), déchiffrées uniquement au moment d'écrire le fichier d'environnement dans la sandbox de ce dépôt. Toute modification de la configuration ou d'une valeur annule le dernier « Healthy ». | Brief §6.3 et §7. |
+| 58 | **Avertissement « Use test values only. Never production secrets or production data. »** affiché en tête de l'écran, sans bouton pour le fermer. | Brief §6.3. |
+| 59 | **La « porte » de l'aperçu** : dans la sandbox, un petit relais est le seul port ouvert vers l'extérieur. On n'entre qu'avec un lien fabriqué par notre serveur pour un membre de l'espace (valable 60 secondes, signé avec une clé propre à cet aperçu) ; le relais pose alors un cookie de 12 heures. Toute réponse porte « ne pas indexer ». Le port de l'application elle-même est fermé à l'extérieur ; **si cette fermeture échoue, l'aperçu échoue** plutôt que de rester ouvert. | Brief §6.6 et §7 : adresse difficile à deviner **et** protégée, réservée aux membres, jamais indexée. |
+| 60 | Dans la sandbox, les commandes du dépôt tournent sous un **utilisateur sans privilèges** ; le jeton GitHub qui récupère le code (lecture seule, un seul dépôt, une heure) n'existe que dans l'environnement de cette seule commande et n'est jamais écrit sur disque. La sandbox ne reçoit aucune adresse ni clé de nos systèmes. | Brief §7 : la sandbox reçoit le code et sa configuration d'aperçu, rien d'autre. |
+| 61 | **Journaux** : la fin de chaque étape (16 000 caractères) est gardée en base, après remplacement par `•••` de chaque valeur de test, de chaque secret fabriqué et de tout ce qui ressemble à une clé Claude. « Ask the agent to fix » envoie ces journaux masqués à l'agent, comme données. | Brief §6.3 et §7 : aucun secret dans les journaux. |
+| 62 | **Limites** : 3 sandboxes actives par entreprise ; 20 démarrages par heure et par entreprise ; 10 analyses par heure ; 120 ouvertures d'aperçu par heure et par personne. | Brief §7. Offre gratuite d'E2B. |
+| 63 | Dans la liste de contrôle du dépôt, l'aperçu est un **conseil**, jamais un blocage. Un dépôt jugé « non adapté » par l'agent l'affiche avec sa raison ; le CTO peut passer outre. | Brief §6.3 : les demandes restent possibles sans aperçu ni QA. |
+| 64 | **Gabarit E2B** décrit dans `e2b/template.mjs` : Ubuntu 24.04, Node 20/22/24, Python 3, PHP + Composer, PostgreSQL, Redis, Git. PostgreSQL et Redis démarrent dans la sandbox, à la demande, sur l'adresse locale uniquement. | Brief §6.3. À construire une fois avec la clé E2B (`COMPTES.md` §11). |
+| 65 | **Pas de bascule vers Daytona.** Rien de bloquant lu dans le kit E2B (pause, reprise et durée de vie couvrent le besoin ; l'offre gratuite limite une sandbox à 1 heure d'affilée, ce que la pause contourne). Mais **rien n'a tourné sur le vrai E2B** : voir le journal. | Brief §4 : comparer et proposer **avant** de changer ; pas de raison à ce jour. |
+
 ## 2. Faits vérifiés pour les étapes suivantes
 
 ### Action GitHub `anthropics/claude-code-action` **[lu]**
@@ -122,9 +142,21 @@ Relu sur `code.claude.com/docs` le 7 décembre 2026 (action `anthropics/claude-c
 - `claude setup-token` : jeton d'un an, offres payantes uniquement. **Le préfixe du jeton n'est pas indiqué** : notre garde-fou reste volontairement large (`sk-ant-…`).
 - Installation de Claude Code : `curl -fsSL https://claude.ai/install.sh | bash` (macOS, Linux) ; `irm https://claude.ai/install.ps1 | iex` (Windows).
 
-### E2B **[résumé] / [code]** — documentation non lisible depuis cette session
+### E2B **[code]** — site de documentation non lisible depuis les sessions ; faits lus dans le kit officiel `e2b` 2.67.1 (8 décembre 2026)
 
-- Durée maximale d'une sandbox : 1 h (offre Hobby), 24 h (Pro) ; pause et reprise disponibles ; URL publique par port ; option pour exiger un jeton d'accès sur l'URL. **Tout ceci est à relire sur le site officiel avant l'étape 4.**
+- Création : `Sandbox.create(gabarit, options)` ; cycle de vie `onTimeout: "pause"` avec reprise automatique à la première visite ; `connect()` réveille une sandbox en pause ; le délai ne se rallonge que si le nouveau est plus long ; `Sandbox.kill(id)`.
+- Commandes : `commands.run(commande, { user, envs, timeoutMs, background })` ; fichiers : `files.write(chemin, texte, { user })`.
+- Réseau : adresse publique `https://<port>-<identifiant>.e2b.app` ; **pas de réglage port par port** (seulement `exposeLocalhostPorts`, `allowPublicTraffic` et un jeton de trafic) → notre « porte » et la fermeture du port de l'application par une règle de pare-feu dans la sandbox (décision 59).
+- Gabarits : constructeur `Template()` (`fromUbuntuImage`, `aptInstall`, `runCmd`, `setUser`) et `Template.build(...)`.
+- Offre Hobby : une sandbox vit 1 heure au plus d'affilée (commentaire du kit).
+- **Non vérifié** (rien n'a tourné sur E2B) : que la règle de pare-feu est permise dans une sandbox ; l'effet exact de `exposeLocalhostPorts: false` ; la forme réelle de l'adresse ; la construction du gabarit ; prix, quotas et régions ; la formulation de l'interdiction d'usage commercial sur Hobby. Repli si le pare-feu est refusé : `PLUS_TARD.md`.
+
+Relu dans le dépôt de l'action `anthropics/claude-code-action` (8 décembre 2026) :
+
+- `--json-schema '…'` s'écrit dans le bloc `claude_args` ; la sortie `structured_output` est un texte JSON, vide si l'action n'a rien fait. La documentation demande de passer ces valeurs aux scripts par `env:`, jamais dans le texte d'une commande.
+- `--allowedTools` et `--disallowedTools` : listes séparées par des virgules.
+- Avec un `prompt`, tout ce qu'aucune règle n'autorise est refusé.
+- Rien n'est écrit sur la lecture de fichiers hors du dossier de travail : la consigne est donc déposée **dans** le dossier du dépôt (`.buildswipe/context.json`).
 
 ### Clerk **[lu]** (7 décembre 2026)
 
@@ -150,12 +182,12 @@ Relu sur `code.claude.com/docs` le 7 décembre 2026 (action `anthropics/claude-c
 | Service | Données | Lieu | Vérification |
 |---|---|---|---|
 | Vercel | Application, journaux | Fonctions : Francfort (`fra1`) ; réseau mondial | [lu] + constaté en ligne |
-| Neon | Base : espaces, membres (nom, e-mail), rôles, invitations, appareils abonnés aux notifications, journal d'audit, dépôts connectés (nom, identifiants GitHub), **nom** du secret Claude de chaque personne | Francfort (`aws-eu-central-1`), à choisir à la création | [lu] |
+| Neon | Base : espaces, membres (nom, e-mail), rôles, invitations, appareils abonnés aux notifications, journal d'audit, dépôts connectés (nom, identifiants GitHub), **nom** du secret Claude de chaque personne, configuration d'aperçu de chaque dépôt, **valeurs de test chiffrées**, fin des journaux du dernier aperçu (secrets masqués) | Francfort (`aws-eu-central-1`), à choisir à la création | [lu] |
 | Clerk | Comptes : e-mail, nom, mot de passe ou connexion sociale | **États-Unis, pas d'option Europe** | [lu] |
 | Services de notification (Google, Apple, Mozilla, Microsoft) | Titre, texte et lien de chaque notification, chiffrés de bout en bout jusqu'à l'appareil | Mondial, selon le navigateur de chaque utilisateur | [code] |
 | GitHub | Code, exécutions, secrets (dont le jeton Claude de chaque Requester, que nous ne voyons jamais) | États-Unis | [lu] |
 | Anthropic (API) | Texte des demandes et des diffs envoyés à l'IA | Routage mondial, pas d'option Europe | [lu] |
-| E2B | Code du dépôt et valeurs de test, le temps de l'aperçu | États-Unis par défaut ; Europe (Belgique) sur l'offre Pro, via le support | [résumé] |
+| E2B | Code du dépôt, valeurs de test et base de test, le temps de l'aperçu (détruit après 7 jours au plus) | États-Unis par défaut ; Europe (Belgique) sur l'offre Pro, via le support | [résumé], non vérifié |
 | Vercel Blob | Vidéos de QA | À vérifier à l'étape 6 | non vérifié |
 | Resend (option) | E-mails envoyés | Envoi possible depuis l'Irlande ; données de compte aux États-Unis | [résumé] |
 

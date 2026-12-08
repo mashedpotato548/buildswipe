@@ -9,6 +9,7 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
+    "test:sandbox": "vitest run --config vitest.sandbox.config.mts",
     "test:e2e": "playwright test --trace off",
     "check": "npm run typecheck && npm run lint && npm run test && npm run test:e2e",
     "db:generate": "drizzle-kit generate"
@@ -18,6 +19,7 @@
     "@clerk/nextjs": "^7.12.2",
     "@vercel/functions": "^3.12.2",
     "drizzle-orm": "^0.45.4",
+    "e2b": "^2.67.1",
     "lucide-react": "^1.88.0",
     "motion": "^15.0.1",
     "next": "16.5.0",

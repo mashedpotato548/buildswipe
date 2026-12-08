@@ -12,7 +12,13 @@ export type AuditAction =
   | "repo.disconnected"
   | "repo.setupProposed"
   | "claude.secretNamed"
-  | "claude.tested";
+  | "claude.tested"
+  | "preview.analyzed"
+  | "preview.configSaved"
+  | "preview.valueSet"
+  | "preview.valueRemoved"
+  | "preview.started"
+  | "preview.stopped";
 
 /** Appends one line to the workspace's audit log. Rows are never updated or deleted by the app. */
 export async function recordAudit(

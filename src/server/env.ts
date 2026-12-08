@@ -97,7 +97,46 @@ export function githubApp(): GitHubAppConfig | null {
   return { appId, slug, privateKey, webhookSecret, clientId, clientSecret, ...githubUrls() };
 }
 
-export type SetupStatus = { auth: boolean; database: boolean; push: boolean; secret: boolean; github: boolean };
+export type SandboxConfig =
+  | { provider: "e2b"; apiKey: string; template: string; domain: string }
+  | { provider: "local"; dir: string; env: Record<string, string> };
+
+/**
+ * Where previews run. E2B needs its key. The local stand-in runs real
+ * processes on this machine: it exists for tests and is ignored on a hosted
+ * deployment, like every other stand-in.
+ */
+export function sandboxConfig(): SandboxConfig | null {
+  if (!isHosted() && read("SANDBOX_PROVIDER") === "local") {
+    const dir = read("LOCAL_SANDBOX_DIR");
+    if (!dir) return null;
+    // The stand-in's processes start with PATH and the few variables named here (a proxy on a
+    // developer's network, for instance), never with this application's own environment.
+    const env: Record<string, string> = { PATH: read("PATH") ?? "/usr/local/bin:/usr/bin:/bin" };
+    for (const name of (read("LOCAL_SANDBOX_PASS_ENV") ?? "").split(",")) {
+      const value = read(name.trim());
+      if (name.trim() && value) env[name.trim()] = value;
+    }
+    return { provider: "local", dir, env };
+  }
+  const apiKey = read("E2B_API_KEY");
+  if (!apiKey) return null;
+  return {
+    provider: "e2b",
+    apiKey,
+    template: read("E2B_TEMPLATE") ?? "buildswipe-preview",
+    domain: read("E2B_DOMAIN") ?? "e2b.app",
+  };
+}
+
+export type SetupStatus = {
+  auth: boolean;
+  database: boolean;
+  push: boolean;
+  secret: boolean;
+  github: boolean;
+  sandbox: boolean;
+};
 
 export function setupStatus(): SetupStatus {
   return {
@@ -106,6 +145,7 @@ export function setupStatus(): SetupStatus {
     push: vapidKeys() !== null,
     secret: appSecret() !== null,
     github: githubApp() !== null,
+    sandbox: sandboxConfig() !== null,
   };
 }
 

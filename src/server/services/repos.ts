@@ -10,7 +10,7 @@ import {
   SETUP_PULL,
   workflowPath,
 } from "@/features/github/workflows";
-import { claudeLinks, githubRepoGrants, repos, type RepoFacts } from "../db/schema";
+import { claudeLinks, githubRepoGrants, previewConfigs, repos, type RepoFacts } from "../db/schema";
 import type { Db, DbOrTx } from "../db/types";
 import { AppError } from "../errors";
 import { GitHubError, type AdminRepo, type GitHub } from "../github/client";
@@ -224,11 +224,12 @@ async function claudeCounts(db: DbOrTx, repoId: string): Promise<{ ok: number; t
   return { ok: links.filter((link) => link.status === "ok").length, total: links.length };
 }
 
-export function toStatus(repo: Repo, claude: { ok: number; total: number }): RepoStatus {
+export function toStatus(repo: Repo, claude: { ok: number; total: number }, previewHealthy = false): RepoStatus {
   const checklist = buildChecklist({
     facts: repo.facts,
     setupPullOpen: repo.setupPrNumber !== null,
     claudeOk: claude.ok,
+    previewHealthy,
   });
   return {
     id: repo.id,
@@ -253,7 +254,12 @@ export async function repoStatus(
   let repo = await getRepo(db, scope, repoId);
   const stale = !repo.factsAt || now.getTime() - repo.factsAt.getTime() > FACTS_MAX_AGE_MS;
   if (github && stale) repo = await refreshFacts(db, github, repo, now);
-  return toStatus(repo, await claudeCounts(db, repo.id));
+  const [preview] = await db
+    .select({ healthy: previewConfigs.healthy })
+    .from(previewConfigs)
+    .where(eq(previewConfigs.repoId, repo.id))
+    .limit(1);
+  return toStatus(repo, await claudeCounts(db, repo.id), preview?.healthy === true);
 }
 
 /**
@@ -263,7 +269,7 @@ export async function repoStatus(
 export async function proposeSetup(
   db: Db,
   github: GitHub,
-  appSlug: string,
+  app: { slug: string; url: string },
   scope: Scope,
   repoId: string,
   now = new Date(),
@@ -283,7 +289,7 @@ export async function proposeSetup(
 
   await github.createBranch(token, repo, SETUP_BRANCH, base.sha);
   const files = [
-    { file: BUILD_WORKFLOW_FILE, text: renderBuildWorkflow({ appSlug }) },
+    { file: BUILD_WORKFLOW_FILE, text: renderBuildWorkflow({ appSlug: app.slug, appUrl: app.url }) },
     { file: QA_WORKFLOW_FILE, text: renderQaWorkflow() },
   ];
   // One after the other: GitHub refuses concurrent writes to the same branch.

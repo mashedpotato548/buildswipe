@@ -3,6 +3,7 @@ import { githubRepoGrants, repos, webhookDeliveries } from "../db/schema";
 import type { Db } from "../db/types";
 import type { GitHub } from "../github/client";
 import { settleFromWebhook } from "./claude-links";
+import { settleJobFromWebhook } from "./workflow-jobs";
 
 /**
  * What we do when GitHub tells us something. Payloads are data from outside:
@@ -16,8 +17,8 @@ const num = (value: unknown): number | null => (typeof value === "number" && Num
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
 const child = (value: unknown, key: string): Json => (isObject(value) && isObject(value[key]) ? (value[key] as Json) : {});
 
-/** "BuildSwipe test <ref>": the run title our workflow sets. */
-const RUN_TITLE = /^BuildSwipe ([a-z]+) ([A-Za-z0-9_-]{10,64})$/;
+/** "BuildSwipe <mode> <ref>": the run title our workflow sets. */
+const RUN_TITLE = /^BuildSwipe ([a-z-]+) ([A-Za-z0-9_-]{10,64})$/;
 
 export type DeliveryResult = "handled" | "ignored" | "duplicate";
 
@@ -85,7 +86,10 @@ async function apply(db: Db, github: GitHub, event: string, payload: unknown, no
     const githubRepoId = num(child(payload, "repository").id);
     const title = RUN_TITLE.exec(str(run.display_title) ?? "");
     if (runId === null || githubRepoId === null) return false;
-    if (title && title[1] !== "test") return false;
+    // Any other mode is a job whose result we are waiting for (the configuration agent).
+    if (title?.[1] && title[2] && title[1] !== "test") {
+      return settleJobFromWebhook(db, github, { githubRepoId, runId, ref: title[2] }, now);
+    }
     return settleFromWebhook(db, github, { githubRepoId, runId, checkRef: title?.[2] ?? null }, now);
   }
 

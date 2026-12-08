@@ -40,7 +40,7 @@ describe("secret names", () => {
 });
 
 describe("workflow files", () => {
-  const build = renderBuildWorkflow({ appSlug: "buildswipe-test" });
+  const build = renderBuildWorkflow({ appSlug: "buildswipe-test", appUrl: "https://buildswipe.test" });
   const qa = renderQaWorkflow();
 
   it("are valid YAML and carry their version", () => {
@@ -65,8 +65,8 @@ describe("workflow files", () => {
       on: { workflow_dispatch: { inputs: Record<string, unknown> } };
       jobs: Record<string, { "timeout-minutes": number; steps: Array<{ name?: string; uses?: string; with?: Record<string, string> }> }>;
     };
-    // The inputs carry a mode, a reference and the NAME of a secret. Nothing else.
-    expect(Object.keys(workflow.on.workflow_dispatch.inputs).sort()).toEqual(["claude_secret", "credential_mode", "mode", "ref"]);
+    // The inputs carry a mode, a reference, the NAME of a secret and the token of that one run. Nothing else.
+    expect(Object.keys(workflow.on.workflow_dispatch.inputs).sort()).toEqual(["claude_secret", "credential_mode", "mode", "ref", "run_token"]);
     const job = workflow.jobs["claude-test"]!;
     expect(job["timeout-minutes"]).toBeLessThanOrEqual(5);
     const claude = job.steps.find((step) => step.uses?.startsWith("anthropics/claude-code-action@"))!;
@@ -82,7 +82,7 @@ describe("workflow files", () => {
   });
 
   it("refuses an app name that could break out of the file", () => {
-    expect(() => renderBuildWorkflow({ appSlug: 'x"\n  evil: true' })).toThrow();
+    expect(() => renderBuildWorkflow({ appSlug: 'x"\n  evil: true', appUrl: "https://buildswipe.test" })).toThrow();
   });
 
   it("describes the pull request with the fixed sections", () => {
@@ -120,20 +120,22 @@ describe("connection checklist", () => {
   const state = (items: ReturnType<typeof buildChecklist>) => Object.fromEntries(items.map((item) => [item.key, item.state]));
 
   it("starts all red and ends ready", () => {
-    const empty = buildChecklist({ facts: null, setupPullOpen: false, claudeOk: 0 });
-    expect(state(empty)).toEqual({ app: "todo", workflows: "todo", claude: "todo", preview: "later", branch: "advice" });
+    const empty = buildChecklist({ facts: null, setupPullOpen: false, claudeOk: 0, previewHealthy: false });
+    expect(state(empty)).toEqual({ app: "todo", workflows: "todo", claude: "todo", preview: "advice", branch: "advice" });
     expect(isReady(empty)).toBe(false);
 
-    const done = buildChecklist({ facts: current, setupPullOpen: false, claudeOk: 1 });
-    expect(state(done)).toEqual({ app: "done", workflows: "done", claude: "done", preview: "later", branch: "done" });
+    const done = buildChecklist({ facts: current, setupPullOpen: false, claudeOk: 1, previewHealthy: true });
+    expect(state(done)).toEqual({ app: "done", workflows: "done", claude: "done", preview: "done", branch: "done" });
     expect(isReady(done)).toBe(true);
   });
 
   it("waits for the merge once the pull request is open, and never blocks on advice", () => {
     const missing = { ...current, buildWorkflow: null, qaWorkflow: null, defaultBranchProtected: false };
-    expect(state(buildChecklist({ facts: missing, setupPullOpen: true, claudeOk: 1 })).workflows).toBe("waiting");
-    const unprotected = buildChecklist({ facts: { ...current, defaultBranchProtected: false }, setupPullOpen: false, claudeOk: 1 });
+    expect(state(buildChecklist({ facts: missing, setupPullOpen: true, claudeOk: 1, previewHealthy: false })).workflows).toBe("waiting");
+    const unprotected = buildChecklist({ facts: { ...current, defaultBranchProtected: false }, setupPullOpen: false, claudeOk: 1, previewHealthy: false });
     expect(state(unprotected).branch).toBe("advice");
+    // No preview yet: requests still work, without preview or filmed QA.
+    expect(state(unprotected).preview).toBe("advice");
     expect(isReady(unprotected)).toBe(true);
   });
 

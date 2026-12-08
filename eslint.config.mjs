@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // The demo customer application: a separate project with its own tooling.
     "demo-repo/**",
+    // Tiny stand-in "customer applications" run by the sandbox tests.
+    "tests/support/fixtures/**",
   ]),
 ]);
 

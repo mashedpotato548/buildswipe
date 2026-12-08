@@ -1,4 +1,7 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 import * as webpush from "web-push";
 
@@ -38,6 +41,12 @@ const githubLocation = {
   GITHUB_WEB_URL: process.env.E2E_GITHUB_URL,
 };
 
+/**
+ * Previews run in the local stand-in sandbox: real processes in this folder
+ * (tests/e2e/support/preview.ts puts the repositories' code there).
+ */
+process.env.E2E_SANDBOX_DIR ??= mkdtempSync(path.join(os.tmpdir(), "bs-e2e-sandbox-"));
+
 const appEnv = {
   DATABASE_URL: `postgres://postgres@127.0.0.1:${DB_PORT}/postgres`,
   // PGlite serves one connection at a time.
@@ -54,6 +63,8 @@ const appEnv = {
   GITHUB_WEBHOOK_SECRET: process.env.GITHUB_WEBHOOK_SECRET,
   ...githubIdentity,
   ...githubLocation,
+  SANDBOX_PROVIDER: "local",
+  LOCAL_SANDBOX_DIR: process.env.E2E_SANDBOX_DIR,
 };
 
 /**
@@ -62,6 +73,7 @@ const appEnv = {
  */
 export default defineConfig({
   testDir: "tests/e2e",
+  globalTeardown: "./tests/e2e/support/teardown.ts",
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,

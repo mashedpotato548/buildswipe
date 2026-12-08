@@ -37,3 +37,16 @@ export function interpretTestRun(conclusion: string | null, jobs: Job[]): TestOu
 
 /** A test with no answer after this long is reported as failed instead of spinning forever. */
 export const TEST_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** Why a job of the configuration agent did not bring back an answer. */
+export type JobRunFailure = TestFailure | "agentFailed" | "exchangeFailed";
+
+/** Same reading for the "preview-config" job, which has three steps of its own. */
+export function interpretJobRun(conclusion: string | null, jobs: Job[]): { status: "ok" } | { status: "failed"; failure: JobRunFailure } {
+  const outcome = interpretTestRun(conclusion, jobs);
+  if (outcome.status === "ok" || outcome.failure !== "other") return outcome;
+  const failedStep = jobs.flatMap((job) => job.steps).find((step) => step.conclusion === "failure");
+  if (failedStep?.name === STEP.analyse) return { status: "failed", failure: "agentFailed" };
+  if (failedStep?.name === STEP.fetchTask || failedStep?.name === STEP.sendResult) return { status: "failed", failure: "exchangeFailed" };
+  return outcome;
+}

@@ -286,3 +286,129 @@ export const webhookDeliveries = pgTable("webhook_deliveries", {
   event: text("event").notNull(),
   receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+/**
+ * A run we started in a customer's GitHub Actions and are waiting for
+ * (step 4: the preview configuration agent; later: build and QA). The
+ * workflow fetches `context` and posts its result with a short-lived token
+ * signed for this one job.
+ */
+export const workflowJobs = pgTable(
+  "workflow_jobs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    repoId: uuid("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    /** Random; appears in the run's title on GitHub so its webhook finds the job. */
+    ref: text("ref").notNull(),
+    status: text("status").notNull().default("running"),
+    failure: text("failure"),
+    runId: bigint("run_id", { mode: "number" }),
+    runUrl: text("run_url"),
+    /** What the workflow may read. Data for the agent, never instructions. */
+    context: jsonb("context").$type<Record<string, unknown>>().notNull().default({}),
+    requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("workflow_jobs_ref_uq").on(t.ref), index("workflow_jobs_repo_idx").on(t.repoId, t.kind)],
+);
+
+/**
+ * How to run a repository's application in a sandbox (PROMPT_MVP §6.3):
+ * proposed by the configuration agent or written by hand, reviewed by the CTO.
+ */
+export const previewConfigs = pgTable(
+  "preview_configs",
+  {
+    repoId: uuid("repo_id")
+      .primaryKey()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    /** Validated with previewConfigSchema before it is stored. */
+    config: jsonb("config").$type<Record<string, unknown>>(),
+    source: text("source").notNull().default("manual"),
+    /** The latest run of the configuration agent. */
+    jobId: uuid("job_id").references(() => workflowJobs.id, { onDelete: "set null" }),
+    /** Outcome of the last "Test preview" with this exact configuration. */
+    testedAt: timestamp("tested_at", { withTimezone: true }),
+    healthy: boolean("healthy"),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("preview_configs_org_idx").on(t.orgId)],
+);
+
+/**
+ * Test values typed by the CTO for a preview. Encrypted before they reach
+ * this table (src/server/crypto.ts) and never sent back to a browser.
+ */
+export const previewValues = pgTable(
+  "preview_values",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    repoId: uuid("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    ciphertext: text("ciphertext").notNull(),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("preview_values_repo_name_uq").on(t.repoId, t.name), index("preview_values_org_idx").on(t.orgId)],
+);
+
+/** One sandbox running one branch of one repository. */
+export const previews = pgTable(
+  "previews",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    repoId: uuid("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    /** "test": the CTO's "Test preview" on the default branch. Requests add their own kind later. */
+    kind: text("kind").notNull().default("test"),
+    ref: text("ref").notNull(),
+    status: text("status").notNull().default("starting"),
+    phase: text("phase").notNull().default("sandbox"),
+    failure: text("failure"),
+    sandboxId: text("sandbox_id"),
+    /** Key of this preview's gate, encrypted. It opens this preview only. */
+    gateKey: text("gate_key").notNull(),
+    /** The configuration this preview was started with. */
+    config: jsonb("config").$type<Record<string, unknown>>().notNull(),
+    startedBy: uuid("started_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    readyAt: timestamp("ready_at", { withTimezone: true }),
+    stoppedAt: timestamp("stopped_at", { withTimezone: true }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  },
+  (t) => [index("previews_repo_idx").on(t.repoId, t.createdAt), index("previews_org_status_idx").on(t.orgId, t.status)],
+);
+
+/** The end of each phase's output, with the CTO's test values masked. */
+export const previewLogs = pgTable(
+  "preview_logs",
+  {
+    previewId: uuid("preview_id")
+      .notNull()
+      .references(() => previews.id, { onDelete: "cascade" }),
+    phase: text("phase").notNull(),
+    text: text("text").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.previewId, t.phase] })],
+);

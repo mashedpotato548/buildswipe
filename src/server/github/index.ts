@@ -9,3 +9,9 @@ export function requireGitHub(): GitHub {
   if (!config) throw new AppError("notConfigured");
   return createGitHub(config);
 }
+
+/** The same, or `null`: for screens that still work, with less, before GitHub is set up. */
+export function getGitHub(): GitHub | null {
+  const config = githubApp();
+  return config ? createGitHub(config) : null;
+}

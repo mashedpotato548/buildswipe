@@ -5,7 +5,7 @@ import { AppError } from "./errors";
 
 export type RateRule = { limit: number; windowSeconds: number };
 
-/** The limits of this step. Later steps add request creation, AI calls and sandbox starts. */
+/** Fixed-window limits. Later steps add request creation. */
 export const RATE_RULES = {
   createWorkspace: { limit: 5, windowSeconds: 86_400 },
   invite: { limit: 30, windowSeconds: 3_600 },
@@ -14,6 +14,11 @@ export const RATE_RULES = {
   githubConnect: { limit: 20, windowSeconds: 3_600 },
   proposeSetup: { limit: 10, windowSeconds: 3_600 },
   claudeTest: { limit: 6, windowSeconds: 3_600 },
+  /** Per workspace: each start costs sandbox time. */
+  sandboxStart: { limit: 20, windowSeconds: 3_600 },
+  /** Per workspace: each analysis is a run of the AI agent. */
+  previewAnalyze: { limit: 10, windowSeconds: 3_600 },
+  previewEnter: { limit: 120, windowSeconds: 3_600 },
 } as const satisfies Record<string, RateRule>;
 
 export function windowStart(now: Date, windowSeconds: number): Date {

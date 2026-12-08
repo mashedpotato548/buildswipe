@@ -113,6 +113,18 @@ test.describe("permissions are decided by the server", () => {
       request.get("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/claude"),
       request.put("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/claude", { data: { secretName: "CLAUDE_TOKEN_X" } }),
       request.post("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/claude/test"),
+      request.get("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/preview"),
+      request.put("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/preview", { data: { config: {} } }),
+      request.put("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/preview/values", { data: { name: "A", value: "b" } }),
+      request.delete("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/preview/values", { data: { name: "A" } }),
+      request.post("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/preview/analyze", { data: {} }),
+      request.post("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/preview/test"),
+      request.delete("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/preview/test"),
+      request.post("/api/w/acme/previews/00000000-0000-4000-8000-000000000000/enter"),
+      // The two doors of our workflow files: a run token, or nothing.
+      request.get("/api/runs/context"),
+      request.post("/api/runs/result", { data: { version: 1 } }),
+      request.get("/api/runs/context", { headers: { authorization: "Bearer not.a-token" } }),
     ];
     for (const response of await Promise.all(calls)) expect(response.status(), response.url()).toBe(401);
     // The return from GitHub is a navigation: signed out, it leads to the sign-in page and does nothing.
@@ -181,10 +193,21 @@ test.describe("no Claude credential passes through the app (PROMPT_MVP §5.1, §
       ["put", `/api/w/${slug}/repos/${id}/claude`],
       ["post", `/api/w/${slug}/repos/${id}/claude/test`],
       ["post", "/api/setup/github-app"],
+      ["put", `/api/w/${slug}/repos/${id}/preview`],
+      ["put", `/api/w/${slug}/repos/${id}/preview/values`],
+      ["delete", `/api/w/${slug}/repos/${id}/preview/values`],
+      ["post", `/api/w/${slug}/repos/${id}/preview/analyze`],
+      ["post", `/api/w/${slug}/repos/${id}/preview/test`],
+      ["delete", `/api/w/${slug}/repos/${id}/preview/test`],
+      ["post", `/api/w/${slug}/previews/${id}/enter`],
+      ["post", "/api/runs/result"],
     ];
     for (const [method, path] of targets) {
       // In a field the route knows, and hidden deep in one it does not.
-      for (const data of [{ name: token, email: token, endpoint: token, secretName: token, code: token }, { note: { deep: [`key: ${token}`] } }]) {
+      for (const data of [
+        { name: token, email: token, endpoint: token, secretName: token, code: token, value: token, config: { start: token } },
+        { note: { deep: [`key: ${token}`] } },
+      ]) {
         const response = await request[method](path, { data, ...as(admin) });
         expect(response.status(), `${method} ${path}`).toBe(422);
         expect(await response.json()).toEqual({ error: "credentialRejected" });

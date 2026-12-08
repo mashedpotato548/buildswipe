@@ -21,3 +21,9 @@ Idées notées en chemin, hors périmètre du MVP. On n'y touche pas maintenant.
 - **Plusieurs comptes GitHub par Admin** et choix de l'installation quand il y en a beaucoup ; pagination au-delà de 100 dépôts par installation.
 - **Renouvellement du jeton Claude** : rappeler au Requester un mois avant l'expiration (le jeton dure un an).
 - **Vérifier la présence du secret sans lancer d'exécution** : demanderait la permission « Secrets » ; écarté pour l'instant.
+- **Si E2B refuse la règle de pare-feu dans la sandbox** (non vérifié) : fermer tout le trafic public de la sandbox (`allowPublicTraffic: false`) et faire passer les visites par un relais chez nous qui ajoute le jeton de trafic d'E2B.
+- **Identité du workflow par GitHub (OIDC)** à la place de notre jeton de tâche : GitHub signerait lui-même « cette exécution vient de tel dépôt ». Demande la permission `id-token` dans le fichier de workflow.
+- **Révoquer le jeton de lecture du code** dès la fin de la récupération, au lieu d'attendre son expiration (une heure).
+- **Aperçus restés ouverts après la désinstallation de l'App** : aujourd'hui ils s'éteignent seuls (pause à 15 minutes, destruction à 7 jours) ; les détruire tout de suite.
+- **Plusieurs applications dans un même dépôt** (monorepo avec deux serveurs) : une seule commande de démarrage par dépôt pour l'instant.
+- **Autres bases** (MySQL, MongoDB) dans le gabarit de sandbox.

@@ -4,7 +4,9 @@ import { AppError } from "@/server/errors";
 import { createGitHub } from "@/server/github/client";
 import { route } from "@/server/http";
 import { listMemberClaude } from "@/server/services/claude-links";
-import { disconnectRepo, repoStatus } from "@/server/services/repos";
+import { getSandboxProvider } from "@/server/sandbox";
+import { stopRepoPreviews } from "@/server/services/previews";
+import { disconnectRepo, getRepo, repoStatus } from "@/server/services/repos";
 import { requirePermission, requireScope } from "@/server/tenant";
 
 const params = z.uuid();
@@ -26,5 +28,9 @@ export const GET = route<Record<string, never>, Params>({}, async ({ db, viewer,
 
 export const DELETE = route<Record<string, never>, Params>({}, async ({ db, viewer, params }) => {
   const scope = await requireScope(db, viewer, params.slug);
-  await disconnectRepo(db, scope, repoId(params.id));
+  requirePermission(scope, "workspace.configure");
+  const repo = await getRepo(db, scope, repoId(params.id));
+  await disconnectRepo(db, scope, repo.id);
+  // Its sandboxes have no reason to live on.
+  await stopRepoPreviews(db, getSandboxProvider(), repo, null);
 });

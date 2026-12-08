@@ -11,6 +11,7 @@ export const ERROR_STATUS = {
   lastAdmin: 409,
   alreadyMember: 409,
   credentialRejected: 422,
+  sandboxLimit: 409,
   rateLimited: 429,
   notConfigured: 503,
 } as const;

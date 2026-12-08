@@ -8,7 +8,7 @@ import { AppError } from "./errors";
  * signed for one use can never be replayed for another, and the founder has a
  * single value to keep safe.
  */
-export type SecretPurpose = "github-connect" | "github-intent";
+export type SecretPurpose = "github-connect" | "github-intent" | "workflow-run";
 
 function keyFor(purpose: SecretPurpose): Buffer {
   const root = appSecret();

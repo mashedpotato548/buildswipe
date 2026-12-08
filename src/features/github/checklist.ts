@@ -33,6 +33,8 @@ export function buildChecklist(input: {
   facts: RepoFactsView | null;
   setupPullOpen: boolean;
   claudeOk: number;
+  /** The last "Test preview" with the current configuration started and answered. */
+  previewHealthy: boolean;
 }): ChecklistItem[] {
   const { facts } = input;
   const reachable = facts?.reachable === true;
@@ -44,7 +46,8 @@ export function buildChecklist(input: {
       state: workflows === "current" ? "done" : reachable && input.setupPullOpen ? "waiting" : "todo",
     },
     { key: "claude", state: input.claudeOk > 0 ? "done" : "todo" },
-    { key: "preview", state: "later" },
+    // Recommended, never blocking: requests work without a preview, with no filmed QA (PROMPT_MVP §6.3).
+    { key: "preview", state: input.previewHealthy ? "done" : "advice" },
     { key: "branch", state: facts?.defaultBranchProtected ? "done" : "advice" },
   ];
 }
