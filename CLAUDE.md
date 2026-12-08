@@ -44,6 +44,7 @@ brief is `docs/PROMPT_MVP.md`; decisions and verified facts are in
 | `node e2b/template.mjs` | Builds the E2B sandbox template (needs `E2B_API_KEY`; never run yet) |
 | `npm run db:generate` | Write a new migration into `drizzle/` after editing the schema |
 | `node scripts/demo-qa/record.mjs` | Re-record the sample QA videos |
+| `node scripts/gen-qa-sources.mjs` | Copy the QA runner scripts into `sources.generated.ts` (after any edit of `driver.mjs` / `finish.mjs`; a test fails when stale) |
 
 All four checks must be green before a commit. The session branch is the
 repository's default branch: **every push deploys to production on Vercel**.
@@ -55,13 +56,14 @@ TypeScript strict · Tailwind CSS 4.3 · Base UI 1.9 (the primitives under
 shadcn/ui) · Motion 15 · lucide-react · Clerk 7 (identity only, Development
 instance) · Postgres on Neon through `pg` · Drizzle ORM 0.45 · zod ·
 `web-push` with our own VAPID keys · our own GitHub App through a small
-fetch client (no Octokit) · `e2b` 2.67 behind `src/server/sandbox` · Vitest 5 · Playwright 1.63 (pinned to the browser
+fetch client (no Octokit) · `e2b` 2.67 behind `src/server/sandbox` · `@vercel/blob` 2.9 (private store,
+presigned links) behind `src/server/storage` · Vitest 5 · Playwright 1.63 (pinned to the browser
 installed in the cloud sessions).
 
 Anthropic API through `@anthropic-ai/sdk` 1.18 (our own key; model id in
 `ANTHROPIC_MODEL`, default `claude-haiku-5-5`).
 
-Not yet wired (later steps): Vercel Blob, Resend.
+Not yet wired (later steps): Resend.
 
 The founder does every manual task (accounts, keys, GitHub clicks) at the END
 of development: build each step against the stand-ins in `tests/support`,
@@ -84,7 +86,10 @@ src/design/tokens.ts     design tokens — single source of truth
 src/app/globals.css      the same tokens as CSS variables + Tailwind theme
 src/components/ui/       small shared components (button, sheet, field, …)
 src/features/deck/       the Validator deck (swipe, merge rules, reducer)
-src/features/qa/         QA player
+src/features/qa/         QA player; run.ts (pure rules of a QA run);
+                         runner/ (driver.mjs: the browser tool server the QA
+                         agent uses; finish.mjs: convert and upload; both are
+                         embedded in the workflow file)
 src/features/demo/       sample cards and recordings
 src/features/access/     roles, permissions, input cleaning (pure)
 src/features/team/       team and welcome screens
@@ -96,7 +101,8 @@ src/features/claude/     the "Connect Claude" guide
 src/features/preview/     preview: configuration format, phases, the scripts
                          run inside a sandbox, the gate, the setup screen
 src/features/requests/   pure: state machine, sheet, branch names, protected
-                         paths, pull request body, AI prompt; the request screens
+                         paths, pull request body, AI prompt, attachments;
+                         the request screens (sheet, images, tracking, QA)
 src/features/setup/      key generator, GitHub App creation
 src/features/shell/      app bar, page frame, pending badge
 src/i18n/                every user-facing string (English; FR/AR later)
@@ -109,12 +115,14 @@ src/server/              server only
   secrets.ts             APP_SECRET → one derived key per purpose; signed tokens
   github/                GitHub client, webhook signature, manifest conversion
   sandbox/               SandboxProvider: E2B, and a local stand-in (tests)
+  storage/               StorageProvider: Vercel Blob (private), local stand-in
   ai/                    spec writer (Anthropic API, our key)
   crypto.ts              seal/unseal (AES-256-GCM, bound to a context)
   run-http.ts            runRoute(): callbacks from our workflow runs
   services/              orgs, members, invitations, push, notify, audit,
                          repos, github-connect, github-webhooks, claude-links,
                          preview-config, previews, workflow-jobs, requests,
+                         qa, attachments,
                          request-deps (the real services a request needs)
   db/                    Drizzle schema and client
 drizzle/                 versioned SQL migrations
@@ -122,6 +130,7 @@ public/sw.js             service worker (push only)
 tests/unit, tests/e2e    tests
 tests/support/           test database, stand-in GitHub (fake-github.mjs),
                          stand-in Anthropic API (fake-anthropic.mjs),
+                         stand-in storage (fake-storage.mjs),
                          stand-in sandbox helpers, fixtures/tiny-app
 tests/sandbox/           slow run of demo-repo in the stand-in sandbox
 e2b/template.mjs         the E2B template (Node, Python, PHP, Postgres, Redis)
@@ -208,6 +217,27 @@ docs/                    brief, decisions, journal, accounts, later ideas
 - The agent runs on the Requester's Claude secret, whoever presses the button.
 - AI prompts keep instructions (constants) apart from data (`<data>` block,
   `<` escaped). Without the AI, the sheet is written by hand: never block.
+
+## QA and storage rules — enforced by tests
+
+- Files are reached only through `StorageProvider`: private, short signed
+  links, keys built from ids only (`qaKey`, `attachmentKey`). The local
+  stand-in (`STORAGE_PROVIDER=local`) is ignored whenever `VERCEL` is set.
+- The QA agent gets only `mcp__qa__*` (our driver) in `dontAsk` mode; every
+  built-in tool is denied. The run token never reaches the agent or the
+  driver: uploads are a separate workflow step (`finish.mjs`).
+- The driver keeps the rules, not the agent: one recording per criterion, two
+  attempts at most, the deadline (`qaMinutes`), navigation inside the preview
+  origin only.
+- A QA report is data from a customer's runner: parsed by `qaReportSchema`,
+  cleaned by `settleReport`. `passed` without a recording found in our
+  storage is stored as `blocked`. Only the latest QA run of a request may
+  report; QA is shown only for the current round and commit.
+- QA never blocks a request: no storage, QA turned off or a dead run still
+  ends in `ready_for_requester`.
+- Attachments: images only, while the sheet is `spec_ready`; confirmed only
+  after `head` on the storage; the build job gets fresh 10-minute links from
+  `runTask`, never stored in the job nor sent to GitHub.
 
 ## Design rules (brief §5.2) — enforced by tests
 

@@ -3,7 +3,7 @@ import { SPEC_LIMITS } from "@/features/requests/spec";
 import { AppError } from "@/server/errors";
 import { route } from "@/server/http";
 import { requestDeps } from "@/server/services/request-deps";
-import { answerQuestions, askChange, confirmRequest, getRequest, restartPreview, retryRequest, saveSpec, sendToValidator } from "@/server/services/requests";
+import { answerQuestions, askChange, askFix, confirmRequest, getRequest, rerunQa, restartPreview, retryRequest, saveSpec, sendToValidator } from "@/server/services/requests";
 import { requireScope } from "@/server/tenant";
 
 type Params = { slug: string; id: string };
@@ -34,6 +34,8 @@ const actionBody = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("retry") }),
   z.strictObject({ action: z.literal("send") }),
   z.strictObject({ action: z.literal("restartPreview") }),
+  z.strictObject({ action: z.literal("fix") }),
+  z.strictObject({ action: z.literal("rerunQa") }),
 ]);
 
 /** What a person does with a request. Who may do what, and when, is decided by the service and the state machine. */
@@ -54,5 +56,9 @@ export const POST = route<z.infer<typeof actionBody>, Params>({ body: actionBody
       return { request: await sendToValidator(db, deps, scope, id) };
     case "restartPreview":
       return { request: await restartPreview(db, deps, scope, id) };
+    case "fix":
+      return { request: await askFix(db, deps, scope, id) };
+    case "rerunQa":
+      return { request: await rerunQa(db, deps, scope, id) };
   }
 });

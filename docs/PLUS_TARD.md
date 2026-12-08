@@ -34,3 +34,13 @@ Idées notées en chemin, hors périmètre du MVP. On n'y touche pas maintenant.
 - **Suggestions de l'IA pendant la saisie** de la fiche (réécrire un critère, proposer un test).
 - **Lien « Requests » dans la barre pour un Validator** : il voit déjà la liste par son adresse ; ses cartes arrivent à l'étape 7.
 - **Fiche en français ou en arabe** : aujourd'hui toujours en anglais, quelle que soit la langue de la demande.
+- **Règle de sécurité du navigateur pour nos pages** (« Content-Security-Policy ») : aujourd'hui nos pages n'en ont pas (seul le fichier des notifications en a une) ; elle limiterait d'où viennent scripts, images et vidéos (notre site et le stockage). À poser avec `docs/SECURITE.md`.
+- **Images jointes après la confirmation** (sur une demande de changement, ou pour montrer un défaut vu dans l'aperçu) : aujourd'hui seulement avant « Confirm and build ».
+- **Montrer les images jointes à l'IA qui écrit la fiche** : aujourd'hui seul l'agent de code les reçoit.
+- **Ménage des images en attente** : une image dont l'envoi a été abandonné reste comptée 15 minutes, puis sa ligne reste en base (sans fichier).
+- **Navigateur de test : adresses internes de la machine GitHub.** Le pilote coupe tout ce qui n'est pas l'adresse de l'aperçu ; une protection de plus serait de vérifier aussi l'adresse réseau résolue (attaque dite « DNS rebinding »).
+- **Vidéos de QA plus longues ou plus légères** : aujourd'hui 40 Mo au plus par vidéo, en 1024×640 ; réglage par dépôt possible.
+- **Tests de QA sur téléphone** (petit écran) en plus de l'ordinateur.
+- **Relancer un seul critère** au lieu de toute la série.
+- **Prévenir le Requester avant la suppression des vidéos** (30 jours) ou permettre de les garder plus longtemps sur une offre payante.
+- **Cloudflare R2 à la place de Vercel Blob** si les limites de l'offre gratuite gênent : l'interface `StorageProvider` est prête pour un second fournisseur.

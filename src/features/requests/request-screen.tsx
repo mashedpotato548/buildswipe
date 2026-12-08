@@ -13,6 +13,8 @@ import { api, type ApiResult } from "@/lib/api";
 import { POLL_MS, usePolling } from "@/lib/use-polling";
 import type { RequestView } from "@/server/services/requests";
 import { isBusy } from "./machine";
+import { RequestImages } from "./request-images";
+import { RequestQa } from "./request-qa";
 import { SPEC_LIMITS, type Spec } from "./spec";
 import { STAGE_TONE } from "./stage";
 
@@ -58,7 +60,10 @@ function progress(view: RequestView): { key: keyof typeof t.track.steps; state: 
     { key: "building", state: status === "building" ? "running" : built ? "done" : "failed" },
   ];
   if (view.previewAvailable || view.preview || failedAtPreview) {
-    steps.push({ key: "preview", state: status === "preview_starting" ? "running" : failedAtPreview ? "failed" : shown ? "done" : "waiting" });
+    steps.push({ key: "preview", state: status === "preview_starting" ? "running" : failedAtPreview ? "failed" : shown || status === "qa_running" ? "done" : "waiting" });
+  }
+  if (view.qaAvailable || view.qa || status === "qa_running") {
+    steps.push({ key: "testing", state: status === "qa_running" ? "running" : shown ? "done" : "waiting" });
   }
   steps.push({ key: "ready", state: shown ? "done" : "waiting" });
   return steps;
@@ -253,6 +258,8 @@ export function RequestScreen({ slug, initial }: { slug: string; initial: Reques
               <Field label={t.sheet.outLabel} hint={t.sheet.outHint}>
                 <Textarea rows={3} value={draft.outOfScope} onChange={(event) => setDraft({ ...draft, outOfScope: event.target.value })} data-testid="sheet-out" />
               </Field>
+              {/* Before the button that starts the work: once confirmed, the images can no longer change. */}
+              {view.can.attach ? <RequestImages view={view} base={base} onChanged={setView} /> : null}
               {complete ? null : <p className="text-small text-muted">{t.sheet.incomplete}</p>}
               <div className="flex flex-wrap items-center gap-1">
                 <Button type="submit" variant="primary" disabled={busy || !complete} data-testid="confirm-request">
@@ -308,7 +315,7 @@ export function RequestScreen({ slug, initial }: { slug: string; initial: Reques
             {view.can.restartPreview ? <p className="text-muted">{t.ready.previewStopped}</p> : null}
             <div className="flex flex-wrap items-center gap-1">
               {view.can.send ? (
-                <Button variant="primary" disabled={busy} onClick={() => run(() => post({ action: "send" }))} data-testid="send-request">
+                <Button variant={view.can.askFix ? "secondary" : "primary"} disabled={busy} onClick={() => run(() => post({ action: "send" }))} data-testid="send-request">
                   {t.ready.send}
                 </Button>
               ) : null}
@@ -355,11 +362,14 @@ export function RequestScreen({ slug, initial }: { slug: string; initial: Reques
         </Section>
       ) : null}
 
+      {reviewable ? <RequestQa view={view} base={base} busy={busy} onAction={(action) => run(() => post({ action }))} /> : null}
+
       {view.feedback.length > 0 ? (
         <Section title={t.ready.history}>
           <Rows data-testid="request-feedback">
             {view.feedback.map((item) => (
-              <li key={`${item.round}-${item.at}`} className="whitespace-pre-line p-1.5">
+              <li key={`${item.round}-${item.at}`} className="whitespace-pre-line p-1.5" data-kind={item.kind}>
+                {item.kind === "qa" ? <span className="block text-small text-muted">{t.qa.fromTests}</span> : null}
                 {item.text}
               </li>
             ))}
@@ -374,6 +384,8 @@ export function RequestScreen({ slug, initial }: { slug: string; initial: Reques
           {view.text}
         </p>
       </Section>
+
+      {view.can.attach ? null : <RequestImages view={view} base={base} onChanged={setView} />}
 
       {view.can.seeLogs && (view.report || view.pull || view.run?.runUrl) ? (
         <Section title={t.ready.details}>

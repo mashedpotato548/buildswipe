@@ -9,7 +9,7 @@ const BARE = process.env.E2E_BARE_URL!;
 test.describe("the setup checklist of a new deployment", () => {
   test("lists what is missing and makes the keys in the browser", async ({ page }) => {
     await page.goto(`${BARE}/setup`);
-    for (const item of ["auth", "database", "push", "secret", "github", "sandbox", "ai"]) {
+    for (const item of ["auth", "database", "push", "secret", "github", "sandbox", "ai", "storage"]) {
       await expect(page.getByTestId(`setup-${item}`)).toHaveAttribute("data-ready", "false");
     }
     const sent: string[] = [];

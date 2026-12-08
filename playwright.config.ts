@@ -10,6 +10,7 @@ const BARE_PORT = 3211;
 const DB_PORT = 54329;
 const GITHUB_PORT = 54330;
 const AI_PORT = 54331;
+const STORAGE_PORT = 54332;
 
 /**
  * Signs the test sessions (tests/e2e/support/session.ts). Random per run
@@ -48,6 +49,17 @@ const githubLocation = {
  */
 process.env.E2E_SANDBOX_DIR ??= mkdtempSync(path.join(os.tmpdir(), "bs-e2e-sandbox-"));
 
+/**
+ * QA recordings and request images go to a stand-in storage
+ * (tests/support/fake-storage.mjs): files in this folder, behind the same
+ * signed links as the real one.
+ */
+process.env.E2E_STORAGE_DIR ??= mkdtempSync(path.join(os.tmpdir(), "bs-e2e-storage-"));
+const storageEnv = {
+  LOCAL_STORAGE_DIR: process.env.E2E_STORAGE_DIR,
+  LOCAL_STORAGE_SECRET: randomBytes(24).toString("hex"),
+};
+
 const appEnv = {
   DATABASE_URL: `postgres://postgres@127.0.0.1:${DB_PORT}/postgres`,
   // PGlite serves one connection at a time.
@@ -69,6 +81,9 @@ const appEnv = {
   ANTHROPIC_BASE_URL: `http://127.0.0.1:${AI_PORT}`,
   SANDBOX_PROVIDER: "local",
   LOCAL_SANDBOX_DIR: process.env.E2E_SANDBOX_DIR,
+  STORAGE_PROVIDER: "local",
+  LOCAL_STORAGE_URL: `http://127.0.0.1:${STORAGE_PORT}`,
+  ...storageEnv,
 };
 
 /**
@@ -110,6 +125,13 @@ export default defineConfig({
       command: "node tests/support/fake-anthropic.mjs",
       url: `http://127.0.0.1:${AI_PORT}/health`,
       env: { FAKE_ANTHROPIC_PORT: String(AI_PORT) },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: `node tests/support/fake-storage.mjs ${STORAGE_PORT}`,
+      port: STORAGE_PORT,
+      env: storageEnv,
       reuseExistingServer: false,
       timeout: 60_000,
     },

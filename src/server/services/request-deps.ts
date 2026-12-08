@@ -4,6 +4,7 @@ import { appSecret, appUrl } from "../env";
 import { getGitHub } from "../github";
 import { getPushTransport } from "../push-transport";
 import { getSandboxProvider } from "../sandbox";
+import { getStorage } from "../storage";
 import type { RequestDeps } from "./requests";
 
 /** The outside services a request needs, as this deployment has them. Each may be missing: requests then work with less. */
@@ -12,6 +13,7 @@ export function requestDeps(): RequestDeps {
     // Without APP_SECRET no run token can be signed, so no run can be started.
     github: appSecret() ? getGitHub() : null,
     sandbox: getSandboxProvider(),
+    storage: getStorage(),
     ai: getSpecWriter(),
     push: getPushTransport(),
     appUrl: appUrl(),

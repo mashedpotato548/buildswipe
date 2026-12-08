@@ -1,7 +1,7 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { parsePreviewConfig } from "@/features/preview/config";
 import { interpretJobRun, type JobRunFailure } from "@/features/github/run-result";
-import { BUILD_WORKFLOW_FILE, MODE } from "@/features/github/workflows";
+import { BUILD_WORKFLOW_FILE, MODE, QA_MODE, QA_WORKFLOW_FILE } from "@/features/github/workflows";
 import { claudeLinks, orgs, repos, workflowJobs } from "../db/schema";
 import type { Db, DbOrTx } from "../db/types";
 import { AppError } from "../errors";
@@ -41,13 +41,18 @@ export type JobView = {
 
 export const CONFIG_JOB = MODE.previewConfig;
 export const BUILD_JOB = MODE.build;
+export const QA_JOB = QA_MODE;
 export const JOB_TIMEOUT_MS = 20 * 60_000;
 const RUN_TOKEN_SECONDS = 30 * 60;
 /** A build: 30 minutes of agent, the publication, then up to 25 minutes as the preview's clock. */
 export const BUILD_TIMEOUT_MS = 80 * 60_000;
 const BUILD_TOKEN_SECONDS = 80 * 60;
+/** Filmed QA: at most 45 minutes of tests, plus the installation of the browser and the sending of the recordings. */
+export const QA_TIMEOUT_MS = 80 * 60_000;
+const QA_TOKEN_SECONDS = 80 * 60;
 
-const timeoutOf = (job: Pick<WorkflowJob, "kind">) => (job.kind === BUILD_JOB ? BUILD_TIMEOUT_MS : JOB_TIMEOUT_MS);
+const timeoutOf = (job: Pick<WorkflowJob, "kind">) => (job.kind === BUILD_JOB ? BUILD_TIMEOUT_MS : job.kind === QA_JOB ? QA_TIMEOUT_MS : JOB_TIMEOUT_MS);
+const tokenSecondsOf = (kind: string) => (kind === BUILD_JOB ? BUILD_TOKEN_SECONDS : kind === QA_JOB ? QA_TOKEN_SECONDS : RUN_TOKEN_SECONDS);
 
 const isTransient = (error: unknown) => error instanceof GitHubError || (error instanceof Error && error.name === "TimeoutError");
 
@@ -127,7 +132,7 @@ export async function startJob(
   github: GitHub | null,
   input: {
     repo: Repo;
-    kind: typeof CONFIG_JOB | typeof BUILD_JOB;
+    kind: typeof CONFIG_JOB | typeof BUILD_JOB | typeof QA_JOB;
     context: Record<string, unknown>;
     requestedBy: string | null;
     claudeUserId: string | null;
@@ -171,12 +176,13 @@ export async function startJob(
   try {
     const token = await github.installationToken(repo.installationId, repo.githubRepoId, { actions: "write" });
     if (token) {
-      started = await github.dispatchWorkflow(token, repo, BUILD_WORKFLOW_FILE, repo.defaultBranch, {
-        mode: input.kind,
+      // The QA workflow has one job and no "mode"; the build workflow chooses its job by mode.
+      started = await github.dispatchWorkflow(token, repo, input.kind === QA_JOB ? QA_WORKFLOW_FILE : BUILD_WORKFLOW_FILE, repo.defaultBranch, {
+        ...(input.kind === QA_JOB ? {} : { mode: input.kind }),
         ref: job.ref,
         credential_mode: mode,
         claude_secret: mode === "subscription" ? (link?.secretName ?? "") : "",
-        run_token: signToken("workflow-run", { job: job.id }, input.kind === BUILD_JOB ? BUILD_TOKEN_SECONDS : RUN_TOKEN_SECONDS, now.getTime()),
+        run_token: signToken("workflow-run", { job: job.id }, tokenSecondsOf(input.kind), now.getTime()),
         ...(input.group ? { group: input.group } : {}),
       });
     } else {

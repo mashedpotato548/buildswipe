@@ -121,6 +121,26 @@ Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits ti
 | 79 | **Limites** : 20 demandes par heure et par personne ; 40 appels à l'IA par heure et par personne (au-delà : fiche à la main) ; 30 lancements d'agent par heure et par entreprise. | Brief §7. |
 | 80 | **Reportés** : les images jointes à une demande (étape 6, avec le stockage des vidéos) ; les états « Testing » et la QA filmée (étape 6) ; le réglage des chemins protégés par dépôt (étape 8). | Le stockage de fichiers n'est pas encore branché. |
 
+## 1 septies. Choix techniques de l'étape 6
+
+| # | Choix | Pourquoi |
+|---|---|---|
+| 81 | **L'agent de QA n'a qu'un seul outil : notre propre « pilote de navigateur »** (`src/features/qa/runner/driver.mjs`), un petit serveur d'outils écrit par nous, lancé sur la machine GitHub du client. Il sait ouvrir un critère, regarder la page, cliquer, remplir, attendre, lire un fichier téléchargé, puis donner son verdict. Tous les outils d'origine de Claude Code (terminal, lecture et écriture de fichiers, web, GitHub) sont refusés, et le mode `dontAsk` refuse tout ce qui n'est pas dans la liste. | Brief §6.7 (« la QA ne modifie jamais le code ») et §7 (les pages testées sont des données non fiables). Une page piégée peut au pire faire cliquer l'agent dans l'aperçu : il n'a ni terminal, ni accès au dépôt, ni accès au web. |
+| 82 | **C'est le pilote, pas l'agent, qui tient les règles** : un enregistrement vidéo par critère, les étapes horodatées, deux essais au plus (le second seulement avec une raison écrite), le délai (15 minutes + 2 par critère, 45 au plus) après lequel les critères restants passent en `blocked`. | Brief §6.7. Une règle tenue par du code ne dépend pas de l'obéissance de l'agent. |
+| 83 | **Le navigateur de test ne sort pas de l'aperçu.** Toute adresse d'un autre site est coupée ; si un clic y mène, le pilote revient en arrière et le dit à l'agent. Le lien d'entrée de l'aperçu sert une seule fois, puis c'est le cookie de la « porte » qui est réutilisé d'un critère à l'autre. | Brief §7. L'agent ne peut pas être envoyé ailleurs par la page testée. |
+| 84 | **Le jeton de tâche n'arrive jamais jusqu'à l'agent de QA ni à ses outils.** Les envois vers notre serveur sont faits par une étape séparée du workflow (`finish.mjs`), après la fin de l'agent. | Même principe que la décision 71 : celui qui parle à la page testée ne détient rien. |
+| 85 | **Les vidéos sont préparées sur la machine GitHub** : conversion en MP4 (H.264, lisible sur iPhone), passages sans action raccourcis, une image d'aperçu par vidéo. Puis chaque fichier part vers notre stockage par un lien d'envoi signé, valable pour ce seul fichier, et le dossier est supprimé de la machine. | Brief §6.7. Rien ne passe par nos fonctions Vercel (limite de taille et de durée). |
+| 86 | **Stockage : Vercel Blob en mode privé**, derrière notre interface `StorageProvider`. Un fichier n'est lisible qu'avec un lien signé de quelques minutes, donné seulement à un membre qui a le droit de voir la demande. Les vidéos sont supprimées **par le stockage lui-même après 30 jours** ; les images jointes après 365 jours. | Brief §5 (Vercel Blob ou R2, URL signée courte), §6.7 (30 jours) et §7. Vercel Blob : gratuit sur Hobby, déjà dans le même compte, aucun nouveau service à créer. |
+| 87 | **Le rapport de QA (verdicts, raisons, étapes) est gardé dans notre base**, pas comme fichier dans le stockage. Seules les vidéos et images d'aperçu vont dans le stockage. | Le brief dit « vers notre stockage » ; la base est le stockage qui permet de filtrer par entreprise et d'afficher les verdicts sans lien signé. Après 30 jours il reste le verdict écrit, sans la vidéo. |
+| 88 | **Un « passed » sans vidéo retrouvée dans notre stockage est affiché « blocked »** (« The test left no recording… »). Le rapport est nettoyé (une ligne par raison, longueurs bornées) avant d'être gardé. | La vidéo est la preuve. On ne croit pas le rapport sur parole (il vient d'une machine chez le client). |
+| 89 | **Seule la dernière exécution de QA d'une demande peut envoyer un rapport**, et la QA n'est affichée que pour le commit en cours. Un nouvel envoi de code rend l'ancienne QA invisible. | Un Validator ne doit jamais voir des tests qui portent sur un autre code que celui qu'il fusionne. |
+| 90 | **Si la QA ne peut pas tourner** (machine en panne, navigateur non installé, délai du workflow), tous les critères passent en `blocked` avec la raison, la demande arrive quand même chez le Requester, et un bouton « Run the tests again » relance les tests sur le même commit. Limite : 40 lancements de QA par heure et par entreprise. | Une panne de test ne bloque jamais une demande ; la personne décide. |
+| 91 | **« Request a fix »** renvoie l'agent de code sur la même branche avec les faits du rapport (critère, verdict, ce que le testeur a vu), présentés comme des données. Puis aperçu et QA à nouveau. | Brief §6.7. |
+| 92 | **La QA ne se lance que si** le stockage est configuré, GitHub est branché, la fiche a des critères, et le dépôt n'a pas coupé la QA (`qa_enabled`). Sinon la demande passe directement de l'aperçu au Requester, comme à l'étape 5. Les colonnes `qa_enabled` et `qa_notes` existent ; leur écran de réglage arrive à l'étape 8. | Rien n'est bloqué tant que le fondateur n'a pas créé le stockage. |
+| 93 | **Fichiers de workflow version 4** : un troisième fichier `buildswipe-qa.yml`, et dans le workflow de code une étape qui télécharge les images jointes. Les dépôts déjà connectés reçoivent la mise à jour par pull request, fusionnée par un humain. Délais fixes dans le fichier : 65 minutes pour la tâche, 50 pour l'agent ; le délai réel par critère est tenu par le pilote. | Règle du projet : un changement de workflow passe par une pull request chez le client. |
+| 94 | **Images jointes à une demande** : 3 au plus, PNG, JPEG ou WebP, 5 Mo chacune, seulement tant que la fiche n'est pas confirmée. Le navigateur envoie l'image directement au stockage par un lien à usage unique ; notre serveur vérifie ensuite que le fichier existe et sa taille. L'agent de code les reçoit comme fichiers (`image-1.png`…) par des liens de 10 minutes créés au moment où sa tâche démarre, jamais écrits chez GitHub. | Brief §6.4. L'image ne traverse pas nos fonctions ; son nom d'origine n'est jamais utilisé comme nom de fichier. |
+| 95 | **Les scripts de QA sont recopiés dans le fichier de workflow** (`sources.generated.ts`, produit par `node scripts/gen-qa-sources.mjs`) ; un test échoue si la copie n'est plus à jour. | Le dépôt du client n'a rien à installer de chez nous, et la machine GitHub ne télécharge aucun code depuis notre site. |
+
 ## 2. Faits vérifiés pour les étapes suivantes
 
 ### Action GitHub `anthropics/claude-code-action` **[lu]**
@@ -196,6 +216,21 @@ Relu dans le dépôt de l'action `anthropics/claude-code-action` (8 décembre 20
 - Avec un `prompt`, tout ce qu'aucune règle n'autorise est refusé.
 - Rien n'est écrit sur la lecture de fichiers hors du dossier de travail : la consigne est donc déposée **dans** le dossier du dépôt (`.buildswipe/context.json`).
 
+### Vercel Blob **[code]** — documentation Vercel non lisible depuis les sessions ; faits lus dans le kit officiel `@vercel/blob` 2.9.0 (8 décembre 2026)
+
+- Accès `private` : un fichier n'est lisible qu'avec le jeton du magasin ou un lien signé.
+- Liens signés en deux temps : `issueSignedToken({ pathname, operations, validUntil, … })` demande une délégation courte à l'API Blob, puis `presignUrl(délégation, { operation: "put" | "get", pathname, … })` signe le lien d'un fichier. Pour un envoi : types de contenu permis, taille maximale, `allowOverwrite`, et `ttlDays` (1 à 730) pour la suppression automatique.
+- L'envoi est un simple `PUT` avec les en-têtes `x-api-version` (13 pour ce kit), `x-vercel-blob-store-id`, `x-vercel-blob-access`, `x-content-type`.
+- Le kit lit l'adresse de l'API dans `VERCEL_BLOB_API_URL` (utilisé par nos tests) et le jeton dans `BLOB_READ_WRITE_TOKEN`.
+- **Non vérifié** (rien n'a tourné sur un vrai magasin Blob, et la documentation n'a pas pu être lue) : comment on crée un magasin **privé** dans le tableau de bord ; que l'envoi direct depuis un navigateur est accepté (règles CORS) ; que la lecture partielle (`Range`, nécessaire pour avancer dans une vidéo sur iPhone) fonctionne avec un lien signé ; les limites exactes de l'offre Hobby ; la région du magasin.
+
+### Claude Code et serveurs d'outils (MCP) **[lu]** (`code.claude.com`, dépôt `anthropics/claude-code-action`, 8 décembre 2026)
+
+- `--mcp-config <fichier>` s'écrit dans `claude_args` ; les outils d'un serveur s'appellent `mcp__<serveur>__<outil>` et s'autorisent en bloc par `mcp__<serveur>__*`.
+- Mode `dontAsk` : tout ce qui n'est pas explicitement autorisé est refusé sans question.
+- L'image `ubuntu-latest` des machines GitHub (Ubuntu 24.04) fournit Node 22 mais pas `ffmpeg` : le workflow l'installe.
+- **Non vérifié** : une vraie exécution du workflow de QA (installation de Chromium et de `ffmpeg`, refus effectif des outils d'origine).
+
 ### Clerk **[lu]** (7 décembre 2026)
 
 - Instance Development : 100 utilisateurs, 100 e-mails par mois (50 destinataires par jour la première semaine), session de 7 jours non réglable, badge « Secured by Clerk » non retirable en gratuit. Instance Production : domaine à soi obligatoire.
@@ -220,13 +255,13 @@ Relu dans le dépôt de l'action `anthropics/claude-code-action` (8 décembre 20
 | Service | Données | Lieu | Vérification |
 |---|---|---|---|
 | Vercel | Application, journaux | Fonctions : Francfort (`fra1`) ; réseau mondial | [lu] + constaté en ligne |
-| Neon | Base : espaces, membres (nom, e-mail), rôles, invitations, appareils abonnés aux notifications, journal d'audit, dépôts connectés (nom, identifiants GitHub), **nom** du secret Claude de chaque personne, configuration d'aperçu de chaque dépôt, **valeurs de test chiffrées**, fin des journaux du dernier aperçu (secrets masqués), **texte des demandes, fiches, réponses aux questions, demandes de changement, compte rendu de l'agent** | Francfort (`aws-eu-central-1`), à choisir à la création | [lu] |
+| Neon | Base : espaces, membres (nom, e-mail), rôles, invitations, appareils abonnés aux notifications, journal d'audit, dépôts connectés (nom, identifiants GitHub), **nom** du secret Claude de chaque personne, configuration d'aperçu de chaque dépôt, **valeurs de test chiffrées**, fin des journaux du dernier aperçu (secrets masqués), **texte des demandes, fiches, réponses aux questions, demandes de changement, compte rendu de l'agent**, **rapport de QA (verdicts, raisons, étapes), nom des images jointes** | Francfort (`aws-eu-central-1`), à choisir à la création | [lu] |
 | Clerk | Comptes : e-mail, nom, mot de passe ou connexion sociale | **États-Unis, pas d'option Europe** | [lu] |
 | Services de notification (Google, Apple, Mozilla, Microsoft) | Titre, texte et lien de chaque notification, chiffrés de bout en bout jusqu'à l'appareil | Mondial, selon le navigateur de chaque utilisateur | [code] |
-| GitHub | Code, exécutions, secrets (dont le jeton Claude de chaque Requester, que nous ne voyons jamais) | États-Unis | [lu] |
+| GitHub | Code, exécutions, secrets (dont le jeton Claude de chaque Requester, que nous ne voyons jamais) ; pendant un test de QA, les vidéos existent quelques minutes sur la machine GitHub avant d'être envoyées puis supprimées | États-Unis | [lu] |
 | Anthropic (API, notre clé) | Texte de la demande, fiche en cours, réponses aux questions, nom du dépôt. Pas de code à ce stade. | Routage mondial, pas d'option Europe | [lu] |
 | E2B | Code du dépôt, valeurs de test et base de test, le temps de l'aperçu (détruit après 7 jours au plus) | États-Unis par défaut ; Europe (Belgique) sur l'offre Pro, via le support | [résumé], non vérifié |
-| Vercel Blob | Vidéos de QA | À vérifier à l'étape 6 | non vérifié |
+| Vercel Blob (magasin privé) | Vidéos des tests de QA et leur image d'aperçu (30 jours), images jointes aux demandes (365 jours). Ces fichiers peuvent montrer des données de test de l'application du client. | Région choisie à la création du magasin ; à relever lors de la création (viser Francfort) | [code], non vérifié en vrai |
 | Resend (option) | E-mails envoyés | Envoi possible depuis l'Irlande ; données de compte aux États-Unis | [résumé] |
 
 Plusieurs services sont hors du Maroc et hors d'Europe : le transfert de données personnelles à l'étranger est un sujet de la loi 09-08 à traiter avec un juriste avant le premier client. Cette liste est un inventaire, pas un avis juridique.

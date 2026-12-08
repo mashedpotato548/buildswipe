@@ -290,7 +290,7 @@ export async function proposeSetup(
   await github.createBranch(token, repo, SETUP_BRANCH, base.sha);
   const files = [
     { file: BUILD_WORKFLOW_FILE, text: renderBuildWorkflow({ appSlug: app.slug, appUrl: app.url }) },
-    { file: QA_WORKFLOW_FILE, text: renderQaWorkflow() },
+    { file: QA_WORKFLOW_FILE, text: renderQaWorkflow({ appSlug: app.slug, appUrl: app.url }) },
   ];
   // One after the other: GitHub refuses concurrent writes to the same branch.
   for (const { file, text } of files) {

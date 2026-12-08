@@ -11,7 +11,7 @@ import { githubUrls, setupStatus } from "@/server/env";
 
 export const metadata: Metadata = { title: m.setup.title };
 
-const ITEMS = ["auth", "database", "push", "secret", "github", "sandbox", "ai"] as const;
+const ITEMS = ["auth", "database", "push", "secret", "github", "sandbox", "ai", "storage"] as const;
 
 /**
  * Helps the person deploying the app see what is still missing. It shows

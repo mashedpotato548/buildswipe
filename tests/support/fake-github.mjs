@@ -223,6 +223,23 @@ export class FakeGitHub {
         { id: id(), name: "Publish the branch", status: "completed", conclusion: built ? conclusion(published) : "skipped", steps },
       ];
     }
+    if (run.file === "buildswipe-qa.yml") {
+      // The stand-in does not test anything: the test plays the job itself (context, start, uploads,
+      // result) with run.inputs.run_token, then says here how the run ended.
+      const name = credentialMode === "api_key" ? "ANTHROPIC_API_KEY" : secret;
+      const at = (stepName) => stepName !== failAt;
+      ok =
+        step("Hide the run token", true) &&
+        step("Check the secret name", credentialMode === "api_key" || /^CLAUDE_TOKEN_/.test(secret)) &&
+        step("Check the secret exists", repo.secrets.has(name)) &&
+        step("Fetch the task from BuildSwipe", exchangeOk && at("Fetch the task from BuildSwipe")) &&
+        step("Run actions/checkout@v6", true) &&
+        step("Install the browser", at("Install the browser")) &&
+        step("Open the preview", at("Open the preview")) &&
+        step("Test the criteria", agentOk && !repo.badSecrets.has(name) && at("Test the criteria")) &&
+        step("Send the recordings to BuildSwipe", at("Send the recordings to BuildSwipe"));
+      jobs = [{ id: id(), name: "Filmed QA", status: "completed", conclusion: ok ? "success" : "failure", steps }];
+    }
     run.status = "completed";
     run.conclusion = ok ? "success" : "failure";
     const jobName = mode === "preview-config" ? "Preview configuration" : "Claude connection test";
@@ -545,8 +562,9 @@ export class FakeGitHub {
       const run = {
         id: runId,
         repositoryId: repo.id,
+        file: decodeURIComponent(match[1]),
         inputs: body.inputs ?? {},
-        displayTitle: `BuildSwipe ${body.inputs?.mode} ${body.inputs?.ref}`,
+        displayTitle: `BuildSwipe ${decodeURIComponent(match[1]) === "buildswipe-qa.yml" ? "qa" : body.inputs?.mode} ${body.inputs?.ref}`,
         status: "queued",
         conclusion: null,
         jobs: [],

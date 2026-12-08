@@ -6,6 +6,8 @@ import { isRequestState, next, requesterStage, type RequestEvent, type Requester
 import { effectivePatterns, isRepoPath, protectedHits } from "@/features/requests/protected";
 import { commitMessage, parseReport, pullBody, pullTitle, type AgentReport } from "@/features/requests/pull-body";
 import { answersSchema, blankSpec, cleanText, parseSpec, SPEC_LIMITS, type Answer, type Spec } from "@/features/requests/spec";
+import { ATTACHMENT_LIMITS } from "@/features/requests/attachments";
+import { fixRequest } from "@/features/qa/run";
 import type { SpecWriter } from "../ai/spec-writer";
 import { claudeLinks, orgs, repos, requestFeedback, requests, users, workflowJobs } from "../db/schema";
 import type { Db, DbOrTx } from "../db/types";
@@ -13,13 +15,16 @@ import { AppError } from "../errors";
 import { GitHubError, type GitHub } from "../github/client";
 import { consumeRate, RATE_RULES } from "../rate-limit";
 import type { SandboxProvider } from "../sandbox/types";
+import type { StorageProvider, UploadTicket } from "../storage/types";
 import { requirePermission, type Scope } from "../tenant";
+import { attachmentLinks, attachmentsForBuild, confirmAttachment, prepareAttachment, removeAttachment, storedAttachments, type AttachmentLink } from "./attachments";
 import { recordAudit } from "./audit";
 import { notifyReviewers, notifyUser } from "./notify";
 import { advancePreview, previewPossible, previewView, requestPreview, startRequestPreview, type PreviewView } from "./previews";
 import type { PushTransport } from "./push";
+import { failQaRun, latestQa, qaMedia, qaOutcomes, qaView, startQaRun, storeQaReport, type QaMedia, type QaRun, type QaView } from "./qa";
 import { listRepos, refreshFacts, type Repo } from "./repos";
-import { BUILD_JOB, jobView, runningJob, settleStaleJob, startJob, type JobView, type WorkflowJob } from "./workflow-jobs";
+import { BUILD_JOB, jobView, QA_JOB, runningJob, settleStaleJob, startJob, type JobFailure, type JobView, type WorkflowJob } from "./workflow-jobs";
 
 /**
  * Requests (PROMPT_MVP §6.4 to §6.6): a Requester's words become a sheet,
@@ -35,6 +40,8 @@ export type RequestRow = typeof requests.$inferSelect;
 export type RequestDeps = {
   github: GitHub | null;
   sandbox: SandboxProvider | null;
+  /** Where QA recordings are kept. Without it, filmed QA does not run. */
+  storage: StorageProvider | null;
   ai: SpecWriter | null;
   push: PushTransport | null;
   appUrl: string | null;
@@ -78,13 +85,36 @@ export type RequestView = RequestSummary & {
   round: number;
   failure: RequestFailure | null;
   failureDetail: string[];
-  feedback: { kind: "requester" | "validator"; text: string; round: number; at: string }[];
+  feedback: { kind: "requester" | "validator" | "qa"; text: string; round: number; at: string }[];
   /** The agent's run on GitHub, for people who may open the repository's Actions. */
   run: JobView | null;
   preview: PreviewView | null;
   /** False when the repository has no usable preview configuration: the request still works, without preview. */
   previewAvailable: boolean;
-  can: { edit: boolean; confirm: boolean; askChange: boolean; send: boolean; retry: boolean; openPreview: boolean; restartPreview: boolean; seeLogs: boolean };
+  /** True when filmed tests run after the preview on this repository. */
+  qaAvailable: boolean;
+  /** The filmed tests of the commit now on the branch, or `null` when it was not tested. */
+  qa: QaView | null;
+  /** The test run on GitHub, for people who may open the repository's Actions. */
+  qaRun: JobView | null;
+  /** Images the Requester attached. Their links are asked for apart, when the screen shows them. */
+  attachments: { id: string; name: string }[];
+  can: {
+    edit: boolean;
+    /** Add or remove an image, while the sheet is not confirmed. */
+    attach: boolean;
+    confirm: boolean;
+    askChange: boolean;
+    send: boolean;
+    retry: boolean;
+    openPreview: boolean;
+    restartPreview: boolean;
+    seeLogs: boolean;
+    /** "Request a fix": send the failed tests back to the coding agent. */
+    askFix: boolean;
+    /** Start the tests again on the same commit, when they could not run. */
+    rerunQa: boolean;
+  };
   aiAvailable: boolean;
 };
 
@@ -373,11 +403,26 @@ export async function advanceRequest(db: Db, deps: RequestDeps, row: RequestRow,
     if (!repo || !preview || !deps.sandbox) return (await move(db, row, { type: "previewFailed" }, { failure: repo ? "previewFailed" : "repoGone" }, now)) ?? reload(db, row);
     const advanced = await advancePreview(db, { github: deps.github, sandbox: deps.sandbox }, repo, preview, now);
     if (advanced.status === "ready") {
-      const moved = await move(db, row, { type: "previewHealthy", qa: false }, { readyAt: now }, now);
-      if (moved) await becameReady(db, deps, moved, now);
-      return moved ?? reload(db, row);
+      const qa = qaWanted(deps, repo, row);
+      const moved = await move(db, row, { type: "previewHealthy", qa }, qa ? {} : { readyAt: now }, now);
+      if (!moved) return reload(db, row);
+      if (qa) return beginQa(db, deps, moved, repo, null, now);
+      await becameReady(db, deps, moved, now);
+      return moved;
     }
     if (advanced.status !== "starting") return (await move(db, row, { type: "previewFailed" }, { failure: "previewFailed" }, now)) ?? reload(db, row);
+  }
+  if (state === "qa_running") {
+    const run = await latestQa(db, row.id);
+    if (run?.status === "running") {
+      const [job] = await db.select().from(workflowJobs).where(eq(workflowJobs.id, run.jobId)).limit(1);
+      const settled = job ? await settleStaleJob(db, deps.github, job, now) : null;
+      // Still at work, as far as we know.
+      if (settled?.status === "running") return row;
+      // The run ended, or vanished, without a report: the tests did not run.
+      await failQaRun(db, run, (settled?.failure as JobFailure | null) ?? "noAnswer", now);
+    }
+    return qaOver(db, deps, row, now);
   }
   if (state === "ready_for_requester" || state === "awaiting_validator") {
     // A preview restarted by hand has no workflow run for a clock: the screen that watches it is the clock.
@@ -386,6 +431,143 @@ export async function advanceRequest(db: Db, deps: RequestDeps, row: RequestRow,
     if (repo && preview?.status === "starting" && deps.sandbox) await advancePreview(db, { github: deps.github, sandbox: deps.sandbox }, repo, preview, now);
   }
   return row;
+}
+
+// ---- Filmed QA ------------------------------------------------------------------
+
+/** Filmed QA runs when the repository wants it, the sheet has criteria, and there is a place to keep the recordings. */
+function qaWanted(deps: RequestDeps, repo: Repo, row: RequestRow): boolean {
+  return deps.github !== null && deps.storage !== null && repo.qaEnabled && (specOf(row)?.criteria.length ?? 0) > 0;
+}
+
+/** The request is in `qa_running`: start the tests. If they cannot start, the request is ready all the same, and says so. */
+async function beginQa(db: Db, deps: RequestDeps, row: RequestRow, repo: Repo, actorId: string | null, now: Date): Promise<RequestRow> {
+  const spec = specOf(row);
+  if (!spec) return qaOver(db, deps, row, now);
+  const { run } = await startQaRun(db, deps.github, { repo, request: row, sheet: spec, startedBy: actorId }, now);
+  await recordAudit(db, { orgId: row.orgId, actorId, action: "request.qaStarted", detail: { request: row.number, round: row.round } });
+  return run.status === "running" ? row : qaOver(db, deps, row, now);
+}
+
+/** The tests are over, with a report or without: the Requester can look. */
+async function qaOver(db: Db, deps: RequestDeps, row: RequestRow, now: Date): Promise<RequestRow> {
+  const moved = await move(db, row, { type: "qaFinished" }, { readyAt: now }, now);
+  if (!moved) return reload(db, row);
+  const run = await latestQa(db, row.id);
+  const score = run?.status === "done" ? qaView(run, now).score : null;
+  await recordAudit(db, { orgId: row.orgId, actorId: null, action: "request.qaFinished", detail: { request: row.number, round: row.round, ...(score ? { passed: score.passed, failed: score.failed, blocked: score.blocked } : { ran: false }) } });
+  await becameReady(db, deps, moved, now);
+  return moved;
+}
+
+/** The QA job sends its report (run token). */
+export async function submitQaReport(db: Db, deps: RequestDeps, jobId: string, body: unknown, now = new Date()): Promise<{ accepted: boolean }> {
+  const { job } = await runningJob(db, jobId);
+  if (job.kind !== QA_JOB || !job.requestId) throw new AppError("notFound");
+  const stored = await storeQaReport(db, deps.storage, jobId, body, now);
+  if (!stored) return { accepted: false };
+  const [row] = await db.select().from(requests).where(eq(requests.id, stored.requestId)).limit(1);
+  if (row && stateOf(row) === "qa_running") await qaOver(db, deps, row, now);
+  return { accepted: true };
+}
+
+/** The QA run that tested the commit now on the request's branch, if any. An older run says nothing about newer code. */
+async function currentQa(db: DbOrTx, row: RequestRow): Promise<QaRun | null> {
+  const run = await latestQa(db, row.id);
+  return run && run.round === row.round && run.headSha === row.headSha ? run : null;
+}
+
+/** "Run the tests again": same commit, same preview, when the tests could not run. */
+export async function rerunQa(db: Db, deps: RequestDeps, scope: Scope, requestId: string, now = new Date()): Promise<RequestView> {
+  const row = await actableRequest(db, scope, requestId);
+  const repo = await repoOf(db, row);
+  const preview = await requestPreview(db, row.id);
+  const run = await currentQa(db, row);
+  if (stateOf(row) !== "ready_for_requester" || !repo || !qaWanted(deps, repo, row) || preview?.status !== "ready" || run?.status === "done") throw new AppError("conflict");
+  const moved = await move(db, row, { type: "qaRetried" }, { readyAt: null }, now);
+  if (!moved) throw new AppError("conflict");
+  return toView(db, deps, scope, await beginQa(db, deps, moved, repo, scope.userId, now));
+}
+
+/**
+ * "Request a fix" (PROMPT_MVP §6.7): the coding agent goes back to the same
+ * branch with the QA report as a fact of its task. QA itself never changes code.
+ */
+export async function askFix(db: Db, deps: RequestDeps, scope: Scope, requestId: string, now = new Date()): Promise<RequestView> {
+  const row = await actableRequest(db, scope, requestId);
+  const run = await currentQa(db, row);
+  const outcomes = run?.status === "done" ? qaOutcomes(run) : [];
+  if (stateOf(row) !== "ready_for_requester" || !outcomes.some((item) => item.result !== "passed")) throw new AppError("conflict");
+  await consumeRate(db, `requestBuild:${scope.orgId}`, RATE_RULES.requestBuild, now);
+  const moved = await move(db, row, { type: "changeAsked" }, { round: row.round + 1, failure: null, failureDetail: null, readyAt: null }, now);
+  if (!moved) throw new AppError("conflict");
+  await db.insert(requestFeedback).values({ orgId: row.orgId, requestId: row.id, authorId: scope.userId, kind: "qa", text: fixRequest(outcomes), round: moved.round, createdAt: now });
+  await recordAudit(db, { orgId: scope.orgId, actorId: scope.userId, action: "request.fixAsked", detail: { request: row.number, round: moved.round } });
+  return toView(db, deps, scope, await launchBuild(db, deps, moved, scope.userId, now));
+}
+
+/** Short-lived links to the recordings of a request's tests, for a person who may see the request. */
+export async function requestQaMedia(db: Db, deps: RequestDeps, scope: Scope, requestId: string, now = new Date()): Promise<{ media: QaMedia[] }> {
+  const row = await visibleRequest(db, scope, requestId);
+  const run = await currentQa(db, row);
+  if (!run || run.status !== "done") return { media: [] };
+  return { media: await qaMedia(deps.storage, run, now) };
+}
+
+// ---- Images attached to a request ------------------------------------------------
+
+/** The request, for a person who may still change what is attached to it: before the sheet is confirmed. */
+async function attachableRequest(db: DbOrTx, scope: Scope, requestId: string): Promise<RequestRow> {
+  const row = await actableRequest(db, scope, requestId);
+  if (stateOf(row) !== "spec_ready") throw new AppError("conflict");
+  return row;
+}
+
+/** A link that accepts one image, sent by the browser straight to the storage. */
+export async function addRequestImage(
+  db: Db,
+  deps: RequestDeps,
+  scope: Scope,
+  requestId: string,
+  input: { name: string; contentType: string; size: number },
+  now = new Date(),
+): Promise<{ id: string; upload: UploadTicket; limit: number }> {
+  const row = await attachableRequest(db, scope, requestId);
+  await consumeRate(db, `attachmentAdd:${scope.userId}`, RATE_RULES.attachmentAdd, now);
+  return { ...(await prepareAttachment(db, deps.storage, row, scope.userId, input, now)), limit: ATTACHMENT_LIMITS.count };
+}
+
+/** The upload is done: the image counts once we have seen it in the storage. */
+export async function confirmRequestImage(db: Db, deps: RequestDeps, scope: Scope, requestId: string, attachmentId: string): Promise<RequestView> {
+  const row = await attachableRequest(db, scope, requestId);
+  await confirmAttachment(db, deps.storage, row, attachmentId);
+  await recordAudit(db, { orgId: scope.orgId, actorId: scope.userId, action: "request.attachmentAdded", detail: { request: row.number } });
+  return toView(db, deps, scope, row);
+}
+
+export async function removeRequestImage(db: Db, deps: RequestDeps, scope: Scope, requestId: string, attachmentId: string): Promise<RequestView> {
+  const row = await attachableRequest(db, scope, requestId);
+  await removeAttachment(db, deps.storage, row, attachmentId);
+  await recordAudit(db, { orgId: scope.orgId, actorId: scope.userId, action: "request.attachmentRemoved", detail: { request: row.number } });
+  return toView(db, deps, scope, row);
+}
+
+/** Short-lived links to the images of a request, for a person who may see the request. */
+export async function requestImages(db: Db, deps: RequestDeps, scope: Scope, requestId: string, now = new Date()): Promise<{ images: AttachmentLink[] }> {
+  const row = await visibleRequest(db, scope, requestId);
+  return { images: await attachmentLinks(db, deps.storage, row, now) };
+}
+
+/**
+ * What a run reads to know its work (run token). A build also gets links to
+ * the images of its request, valid for the few minutes the job needs to
+ * download them: the coding agent itself has no network tool.
+ */
+export async function runTask(db: Db, deps: RequestDeps, jobId: string, now = new Date()): Promise<Record<string, unknown>> {
+  const { job } = await runningJob(db, jobId);
+  if (job.kind !== BUILD_JOB || !job.requestId) return { kind: job.kind, context: job.context };
+  const attachments = await attachmentsForBuild(db, deps.storage, { id: job.requestId, orgId: job.orgId }, now);
+  return { kind: job.kind, context: attachments.length > 0 ? { ...job.context, attachments } : job.context };
 }
 
 /** "Send to CTO": the request becomes a card in the Validators' deck, and they are told. */
@@ -554,11 +736,16 @@ export function buildContext(job: WorkflowJob): Record<string, unknown> {
   return job.context;
 }
 
-/** GitHub told us the run of a build ended: a failed run fails the request, unless it already moved on. */
+/** GitHub told us a run of a request ended (build or QA): move the request as far as that fact allows. */
 export async function afterBuildRun(db: Db, deps: RequestDeps, job: WorkflowJob, now = new Date()): Promise<void> {
-  if (job.kind !== BUILD_JOB || !job.requestId) return;
+  if ((job.kind !== BUILD_JOB && job.kind !== QA_JOB) || !job.requestId) return;
   const [row] = await db.select().from(requests).where(eq(requests.id, job.requestId)).limit(1);
   if (!row) return;
+  if (job.kind === QA_JOB) {
+    const run = await latestQa(db, row.id);
+    if (run?.jobId === job.id && stateOf(row) === "qa_running") await advanceRequest(db, deps, row, now);
+    return;
+  }
   const latest = await latestJob(db, row);
   if (latest?.id === job.id) await advanceRequest(db, deps, row, now);
 }
@@ -611,6 +798,10 @@ async function toView(db: Db, deps: RequestDeps, scope: Scope, row: RequestRow):
   const repo = await repoOf(db, row);
   const previewAvailable = deps.sandbox !== null && repo !== null && (await previewPossible(db, repo)) !== null;
   const reviewable = state === "ready_for_requester" || state === "awaiting_validator";
+  const qaRun = await currentQa(db, row);
+  const [qaJob] = qaRun && reviewer ? await db.select().from(workflowJobs).where(eq(workflowJobs.id, qaRun.jobId)).limit(1) : [];
+  const qaNotPassed = qaRun?.status === "done" && qaOutcomes(qaRun).some((item) => item.result !== "passed");
+  const attachments = await storedAttachments(db, row);
   return {
     ...summary(row, scope, meta ? `${meta.owner}/${meta.name}` : "", meta?.requester ?? null),
     text: row.text,
@@ -624,12 +815,17 @@ async function toView(db: Db, deps: RequestDeps, scope: Scope, row: RequestRow):
     round: row.round,
     failure: (row.failure as RequestFailure | null) ?? null,
     failureDetail: row.failureDetail ?? [],
-    feedback: feedback.map((item) => ({ kind: item.kind === "validator" ? "validator" : "requester", text: item.text, round: item.round, at: item.createdAt.toISOString() })),
+    feedback: feedback.map((item) => ({ kind: item.kind === "validator" ? "validator" : item.kind === "qa" ? "qa" : "requester", text: item.text, round: item.round, at: item.createdAt.toISOString() })),
     run: job ? jobView(job) : null,
     preview: preview ? await previewView(db, preview, reviewer) : null,
     previewAvailable,
+    qaAvailable: previewAvailable && repo !== null && qaWanted(deps, repo, row),
+    qa: qaRun ? qaView(qaRun) : null,
+    qaRun: qaJob ? jobView(qaJob) : null,
+    attachments: attachments.map((item) => ({ id: item.id, name: item.name })),
     can: {
       edit: acts && state === "spec_ready",
+      attach: acts && state === "spec_ready" && deps.storage !== null,
       confirm: acts && state === "spec_ready",
       askChange: acts && state === "ready_for_requester",
       send: acts && state === "ready_for_requester",
@@ -637,6 +833,8 @@ async function toView(db: Db, deps: RequestDeps, scope: Scope, row: RequestRow):
       openPreview: (acts || reviewer) && reviewable && preview?.status === "ready",
       restartPreview: (acts || reviewer) && reviewable && previewAvailable && preview !== null && preview.status !== "ready" && preview.status !== "starting",
       seeLogs: reviewer,
+      askFix: acts && state === "ready_for_requester" && qaNotPassed,
+      rerunQa: acts && state === "ready_for_requester" && repo !== null && qaWanted(deps, repo, row) && preview?.status === "ready" && qaRun?.status !== "done",
     },
     aiAvailable: deps.ai !== null,
   };

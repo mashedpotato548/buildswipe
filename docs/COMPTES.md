@@ -16,6 +16,7 @@ Les noms exacts des boutons peuvent avoir changé : si un écran ne ressemble pa
 | Clerk | Connexion (qui est qui) | Free, instance « Development » | 0 $ | étape 2 |
 | Anthropic Console | L'IA de notre application (fiche, résumé) | Paiement à l'usage | 5 $ de crédit minimum, quelques centimes par mois | étape 5 |
 | E2B | Les aperçus (sandboxes) | Hobby | 0 $ (100 $ de crédit offert une fois) | étape 4 |
+| Vercel Blob | Ranger les vidéos des tests et les images jointes | Compris dans Vercel Hobby (1 Go) | 0 $ | étape 6 |
 | Resend (option) | E-mails | Free | 0 $ | étape 2, facultatif |
 | Abonnement Claude | Faire coder l'agent (un par Requester) | Pro ou plus | celui que vous avez déjà | étape 3 |
 
@@ -48,6 +49,7 @@ Vous avez choisi de tout faire à la fin. Le moment venu, je vous donnerai ces �
 | 10 | Connecter votre abonnement Claude et lancer le test | 10 | 10 min | à faire |
 | 11 | Créer le compte E2B, me confier la clé par formulaire pour fabriquer le gabarit, la poser dans Vercel | 11 | 10 min | à faire |
 | 12 | Créer le compte Anthropic Console, acheter 5 $ de crédit, poser la clé | 12 | 5 min | à faire (étape 5) |
+| 13 | Créer le magasin de fichiers **privé** (Vercel Blob), le relier au projet, redéployer, mettre à jour les workflows du dépôt de démonstration | 14 | 5 min | à faire (étape 6) |
 
 Les libellés des boutons de GitHub, Neon, Clerk et Vercel sont repris de leurs documentations ; je ne les ai pas cliqués moi-même.
 
@@ -189,3 +191,18 @@ Cette clé sert à **notre** application (rédiger les fiches). Elle n'a rien à
 Pas nécessaire pour l'instant : les invitations partent par Clerk. Resend demandera un nom de domaine.
 
 1. Ouvrez <https://resend.com/signup>. Offre **Free**.
+
+## 14. Vercel Blob, le rangement des vidéos — pour l'étape 6 (5 minutes)
+
+Les vidéos des tests et les images jointes aux demandes sont rangées dans un « magasin » de fichiers chez Vercel. Il doit être **privé** : personne ne peut ouvrir un fichier sans un lien signé par BuildSwipe.
+
+1. Ouvrez Vercel → projet **buildswipe** → onglet **Storage**.
+2. Cliquez **Create Database** (ou **Create**), puis choisissez **Blob**.
+3. Nom : **buildswipe-files**. Accès : **Private**. Région : **Frankfurt** si le choix est proposé. Cliquez **Create**.
+4. Quand Vercel propose de relier le magasin à un projet, choisissez **buildswipe** et gardez les trois environnements cochés. Vercel ajoute tout seul la clé `BLOB_READ_WRITE_TOKEN`.
+5. Redéployez (section 6).
+6. Ouvrez `https://buildswipe.vercel.app/setup` : la ligne « QA recordings storage (Vercel Blob) » doit passer à « Ready ».
+7. Dans BuildSwipe, sur la page du dépôt de démonstration : **Propose setup** (les fichiers de workflow passent en version 4), puis fusionnez la pull request sur GitHub.
+8. Faites une nouvelle demande : après l'aperçu, l'étape **Testing** apparaît, puis les résultats filmés.
+
+Sans ce magasin, tout le reste fonctionne : les demandes passent de l'aperçu à « prêt » sans tests filmés, et l'ajout d'images n'est pas proposé. Je n'ai pas pu lire la documentation de Vercel depuis mes sessions : les libellés de cet écran, et en particulier le choix **Private**, sont à confirmer ensemble le moment venu. Si l'écran ne propose pas d'accès privé, arrêtez-vous à l'étape 3 et dites-le-moi.

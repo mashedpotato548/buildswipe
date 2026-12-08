@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, type APIRequestContext } from "@playwright/test";
 import { commitLocalBranch } from "../../support/local-sandbox";
 import { deliver, github } from "./github";
@@ -11,7 +13,14 @@ export const AGENT_REPORT = {
   addedDependencies: [],
 };
 
-type Task = { context: { branch: string; startFrom: "default" | "branch"; task: { request: { title: string }; changes: { askedBy: string; text: string }[] } } };
+type Task = {
+  context: {
+    branch: string;
+    startFrom: "default" | "branch";
+    attachments?: { file: string; url: string }[];
+    task: { request: { title: string }; changes: { askedBy: string; text: string }[] };
+  };
+};
 
 /**
  * Plays the two jobs of our build workflow as GitHub Actions would, step by
@@ -49,6 +58,70 @@ export async function agentBuilds(request: APIRequestContext, fullName: string, 
     if (tick.ok() && ((await tick.json()) as { done: boolean }).done) break;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
+  await deliver(request, "workflow_run", await github("finishRun", run.id));
+  return task;
+}
+
+type Verdict = { result: "passed" | "failed" | "blocked"; reason?: string; filmed?: boolean };
+type QaTask = { kind: string; context: { title: string; criteria: string[]; minutes: number } };
+
+const SAMPLE = (name: string) => readFileSync(path.join(__dirname, "../../../public/demo/qa", name));
+
+/**
+ * Plays the QA job as GitHub Actions would, step by step as the workflow
+ * file is written: the criteria are fetched with the run token, the preview
+ * is opened, each recording goes to the storage through its one-time link,
+ * the report is sent, the run ends. The browser driver and the conversion to
+ * video run for real in tests/unit/qa-runner.test.ts; here the recordings are
+ * the sample ones. With `failAt`, the run dies at that step and reports nothing.
+ */
+export async function agentTests(request: APIRequestContext, fullName: string, verdicts: Verdict[], options: { failAt?: string } = {}): Promise<QaTask> {
+  const run = await latestRun(fullName);
+  expect(run.inputs.mode).toBeUndefined();
+  expect(run.inputs.group).toMatch(/^req-/);
+  const headers = { authorization: `Bearer ${run.inputs.run_token}` };
+  const fetched = await request.get("/api/runs/context", { headers });
+  expect(fetched.status()).toBe(200);
+  const task = (await fetched.json()) as QaTask;
+  expect(task.kind).toBe("qa");
+  if (options.failAt) {
+    await deliver(request, "workflow_run", await github("finishRun", run.id, { failAt: options.failAt }));
+    return task;
+  }
+
+  // "Open the preview": the link passes the gate once, and the page behind it is the request's branch.
+  const start = await request.post("/api/runs/qa/start", { data: {}, headers });
+  expect(start.status()).toBe(200);
+  const { url } = (await start.json()) as { url: string };
+  const entered = await fetch(url, { redirect: "manual" });
+  expect(entered.status).toBe(302);
+
+  const criteria = [];
+  for (const [index, verdict] of verdicts.entries()) {
+    const filmed = verdict.filmed !== false;
+    if (filmed) {
+      for (const [kind, file, type] of [["video", "csv-button.mp4", "video/mp4"], ["poster", "csv-button.jpg", "image/jpeg"]] as const) {
+        const ticket = await request.post("/api/runs/qa/upload", { data: { index, kind }, headers });
+        expect(ticket.status()).toBe(200);
+        const { upload } = (await ticket.json()) as { upload: { url: string; method: string; headers: Record<string, string> } };
+        expect(upload.headers["content-type"]).toBe(type);
+        const sent = await fetch(upload.url, { method: upload.method, headers: upload.headers, body: new Uint8Array(SAMPLE(file)) });
+        expect(sent.status).toBe(200);
+      }
+    }
+    criteria.push({
+      index,
+      result: verdict.result,
+      reason: verdict.reason ?? null,
+      attempts: 1,
+      steps: filmed ? [{ atSec: 0.3, label: "Open the application" }, { atSec: 2.4, label: "Look at the home page" }] : [],
+      durationSec: filmed ? 6 : 0,
+      video: filmed,
+      poster: filmed,
+    });
+  }
+  const report = await request.post("/api/runs/qa/result", { data: { criteria }, headers });
+  expect(report.status()).toBe(200);
   await deliver(request, "workflow_run", await github("finishRun", run.id));
   return task;
 }

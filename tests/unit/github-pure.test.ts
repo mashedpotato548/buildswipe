@@ -41,7 +41,7 @@ describe("secret names", () => {
 
 describe("workflow files", () => {
   const build = renderBuildWorkflow({ appSlug: "buildswipe-test", appUrl: "https://buildswipe.test" });
-  const qa = renderQaWorkflow();
+  const qa = renderQaWorkflow({ appSlug: "buildswipe-test", appUrl: "https://buildswipe.test" });
 
   it("are valid YAML and carry their version", () => {
     for (const [text, kind] of [[build, "build"], [qa, "qa"]] as const) {

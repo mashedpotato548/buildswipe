@@ -209,6 +209,10 @@ export const repos = pgTable(
     factsAt: timestamp("facts_at", { withTimezone: true }),
     /** Globs the coding agent must never change (PROMPT_MVP §6.10). `null` means our defaults. */
     protectedPaths: jsonb("protected_paths").$type<string[]>(),
+    /** Filmed QA after each build (PROMPT_MVP §6.10). */
+    qaEnabled: boolean("qa_enabled").notNull().default(true),
+    /** What a tester needs to know to use the preview (a test account, for instance). Data for the QA agent, never instructions. */
+    qaNotes: text("qa_notes"),
     /** Set when the Admin disconnects it, or GitHub tells us the App lost access. */
     removedAt: timestamp("removed_at", { withTimezone: true }),
     createdAt: createdAt(),
@@ -495,4 +499,62 @@ export const requestFeedback = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("request_feedback_request_idx").on(t.requestId, t.createdAt)],
+);
+
+/**
+ * One filmed QA run of a request (PROMPT_MVP §6.7). The recordings live in
+ * the file storage under a path built from these ids; this row holds the
+ * verdicts and the timed steps, cleaned before they were stored.
+ */
+export const qaRuns = pgTable(
+  "qa_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    jobId: uuid("job_id")
+      .notNull()
+      .references(() => workflowJobs.id, { onDelete: "cascade" }),
+    round: integer("round").notNull(),
+    /** The commit that was tested. */
+    headSha: text("head_sha"),
+    /** "running", "done" (a report came back) or "failed" (the run produced no report). */
+    status: text("status").notNull().default("running"),
+    failure: text("failure"),
+    /** The acceptance criteria of the sheet when the run started, in order. */
+    criteria: jsonb("criteria").$type<string[]>().notNull(),
+    /** One outcome per criterion once the run is over. */
+    outcomes: jsonb("outcomes").$type<Record<string, unknown>[]>(),
+    minutes: integer("minutes").notNull(),
+    createdAt: createdAt(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("qa_runs_job_uq").on(t.jobId), index("qa_runs_request_idx").on(t.requestId, t.createdAt)],
+);
+
+/** An image a Requester attached to a request (PROMPT_MVP §6.4). The file itself is in the file storage. */
+export const requestAttachments = pgTable(
+  "request_attachments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    /** A cleaned file name, shown to people. Never used as a path. */
+    name: text("name").notNull(),
+    contentType: text("content_type").notNull(),
+    size: integer("size").notNull(),
+    /** "pending" until we have seen the file in the storage, then "stored". */
+    status: text("status").notNull().default("pending"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("request_attachments_request_idx").on(t.requestId, t.createdAt)],
 );

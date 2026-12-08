@@ -18,6 +18,7 @@ const EVENTS: RequestEvent[] = [
   { type: "previewHealthy", qa: true },
   { type: "previewFailed" },
   { type: "qaFinished" },
+  { type: "qaRetried" },
   { type: "buildFailed" },
   { type: "changeAsked" },
   { type: "sentToValidator" },
@@ -259,9 +260,9 @@ describe("the build jobs of the workflow", () => {
   const publish = workflow.jobs.publish!;
   const step = (job: Job, name: string) => job.steps.find((candidate) => candidate.name === name)!;
 
-  it("is version 3, one run at a time per request, and limited in time", () => {
-    expect(WORKFLOW_VERSION).toBe(3);
-    expect(text).toContain("# buildswipe-workflow: build v3");
+  it("is version 4, one run at a time per request, and limited in time", () => {
+    expect(WORKFLOW_VERSION).toBe(4);
+    expect(text).toContain("# buildswipe-workflow: build v4");
     expect(workflow.concurrency).toEqual({ group: "buildswipe-${{ inputs.group || inputs.ref }}", "cancel-in-progress": false });
     expect(build.if).toBe(`inputs.mode == '${MODE.build}'`);
     expect(publish.if).toBe(`inputs.mode == '${MODE.build}'`);

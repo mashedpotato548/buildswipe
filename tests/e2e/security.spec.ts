@@ -73,6 +73,26 @@ test.describe("isolation between companies (PROMPT_MVP §7)", () => {
     await expect(bobPage.getByTestId("invitation")).toContainText("carol@example.com");
     await bobPage.context().close();
   });
+
+  test("another company's test recordings and images answer as if they did not exist", async ({ request }) => {
+    // With real requests, recordings and images: tests/unit/server/requests.test.ts.
+    // Here: the routes themselves give an outsider what they give for a workspace that does not exist.
+    const { alice, globex } = await twoCompanies(request);
+    const id = "00000000-0000-4000-8000-000000000000";
+    for (const slug of [globex, "no-such-company"]) {
+      const attempts = [
+        request.get(`/api/w/${slug}/requests/${id}/qa`, as(alice)),
+        request.get(`/api/w/${slug}/requests/${id}/attachments`, as(alice)),
+        request.post(`/api/w/${slug}/requests/${id}/attachments`, { data: { name: "a.png", contentType: "image/png", size: 10 }, ...as(alice) }),
+        request.post(`/api/w/${slug}/requests/${id}/attachments/${id}`, as(alice)),
+        request.delete(`/api/w/${slug}/requests/${id}/attachments/${id}`, as(alice)),
+      ];
+      for (const response of await Promise.all(attempts)) {
+        expect(response.status(), response.url()).toBe(404);
+        expect(await response.json()).toEqual({ error: "notFound" });
+      }
+    }
+  });
 });
 
 test.describe("permissions are decided by the server", () => {
@@ -126,6 +146,11 @@ test.describe("permissions are decided by the server", () => {
       request.get("/api/w/acme/requests/00000000-0000-4000-8000-000000000000"),
       request.put("/api/w/acme/requests/00000000-0000-4000-8000-000000000000", { data: { spec: {} } }),
       request.post("/api/w/acme/requests/00000000-0000-4000-8000-000000000000", { data: { action: "confirm" } }),
+      request.get("/api/w/acme/requests/00000000-0000-4000-8000-000000000000/qa"),
+      request.get("/api/w/acme/requests/00000000-0000-4000-8000-000000000000/attachments"),
+      request.post("/api/w/acme/requests/00000000-0000-4000-8000-000000000000/attachments", { data: { name: "a.png", contentType: "image/png", size: 10 } }),
+      request.post("/api/w/acme/requests/00000000-0000-4000-8000-000000000000/attachments/00000000-0000-4000-8000-000000000000"),
+      request.delete("/api/w/acme/requests/00000000-0000-4000-8000-000000000000/attachments/00000000-0000-4000-8000-000000000000"),
       // The doors of our workflow files: a run token, or nothing.
       request.get("/api/runs/context"),
       request.post("/api/runs/result", { data: { version: 1 } }),
@@ -134,6 +159,10 @@ test.describe("permissions are decided by the server", () => {
       request.post("/api/runs/pushed", { data: {} }),
       request.post("/api/runs/tick", { data: {} }),
       request.post("/api/runs/publish", { data: { files: ["a.js"], report: "{}" }, headers: { authorization: "Bearer not.a-token" } }),
+      request.post("/api/runs/qa/start", { data: {} }),
+      request.post("/api/runs/qa/upload", { data: { index: 0, kind: "video" } }),
+      request.post("/api/runs/qa/result", { data: { criteria: [] } }),
+      request.post("/api/runs/qa/result", { data: { criteria: [] }, headers: { authorization: "Bearer not.a-token" } }),
     ];
     for (const response of await Promise.all(calls)) expect(response.status(), response.url()).toBe(401);
     // The return from GitHub is a navigation: signed out, it leads to the sign-in page and does nothing.
@@ -216,6 +245,12 @@ test.describe("no Claude credential passes through the app (PROMPT_MVP §5.1, §
       ["post", "/api/runs/publish"],
       ["post", "/api/runs/pushed"],
       ["post", "/api/runs/tick"],
+      ["post", "/api/runs/qa/start"],
+      ["post", "/api/runs/qa/upload"],
+      ["post", "/api/runs/qa/result"],
+      ["post", `/api/w/${slug}/requests/${id}/attachments`],
+      ["post", `/api/w/${slug}/requests/${id}/attachments/${id}`],
+      ["delete", `/api/w/${slug}/requests/${id}/attachments/${id}`],
     ];
     for (const [method, path] of targets) {
       // In a field the route knows, and hidden deep in one it does not.

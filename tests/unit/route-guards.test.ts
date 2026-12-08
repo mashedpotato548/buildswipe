@@ -60,7 +60,8 @@ describe("every API route goes through the guards", () => {
         .replace(/^src\/app/, "")
         .replace(/\/route\.ts$/, "")
         .replace(/\[slug\]/g, "${slug}")
-        .replace(/\[id\]/g, "${id}");
+        // Every other segment is an id.
+        .replace(/\[[A-Za-z]+\]/g, "${id}");
       expect(spec, pattern).toContain(pattern);
     }
   });

@@ -24,6 +24,10 @@ export const RATE_RULES = {
   aiCall: { limit: 40, windowSeconds: 3_600 },
   /** Agent runs a workspace may start: first builds, changes and retries together. */
   requestBuild: { limit: 30, windowSeconds: 3_600 },
+  /** Filmed QA runs a workspace may start. */
+  qaStart: { limit: 40, windowSeconds: 3_600 },
+  /** Images a person may attach to requests. */
+  attachmentAdd: { limit: 40, windowSeconds: 3_600 },
 } as const satisfies Record<string, RateRule>;
 
 export function windowStart(now: Date, windowSeconds: number): Date {

@@ -46,7 +46,8 @@ export type JobRunFailure =
   | "noChanges" // the coding agent changed no file, or far too many
   | "applyFailed" // its changes could not be applied on the branch
   | "refused" // BuildSwipe refused the changes (protected paths)
-  | "pushFailed"; // GitHub refused the push
+  | "pushFailed" // GitHub refused the push
+  | "toolsFailed"; // the test browser could not be installed on the runner
 
 const STEP_FAILURES: Record<string, JobRunFailure> = {
   [STEP.analyse]: "agentFailed",
@@ -58,6 +59,10 @@ const STEP_FAILURES: Record<string, JobRunFailure> = {
   [STEP.apply]: "applyFailed",
   [STEP.review]: "refused",
   [STEP.push]: "pushFailed",
+  [STEP.qaTools]: "toolsFailed",
+  [STEP.qaStart]: "exchangeFailed",
+  [STEP.qaTest]: "agentFailed",
+  [STEP.qaSend]: "exchangeFailed",
 };
 
 /** Same reading for the jobs of the configuration agent and of the coding agent, which have steps of their own. */

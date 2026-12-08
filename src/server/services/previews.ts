@@ -567,6 +567,34 @@ export async function enterPreview(db: Db, deps: PreviewDeps, scope: Scope, prev
   return { state: "open", url: `${deps.sandbox.url(preview.sandboxId, layout.gatePort)}${GATE_ENTER_PATH}?t=${token}` };
 }
 
+/**
+ * The QA job of a request asks to open that request's preview (PROMPT_MVP
+ * §6.7). The caller has already proved, with its run token, that it is that
+ * job. The sandbox is kept awake for the whole test, and the link works once.
+ */
+export async function openPreviewForQa(db: Db, deps: PreviewDeps, preview: Preview, keepMs: number, now = new Date()): Promise<string | null> {
+  if (preview.status !== "ready" || !preview.sandboxId) return null;
+  let state: Awaited<ReturnType<SandboxProvider["keepAlive"]>>;
+  try {
+    state = await deps.sandbox.keepAlive(preview.sandboxId, keepMs);
+  } catch (error) {
+    if (!(error instanceof SandboxError)) throw error;
+    return null;
+  }
+  if (state === "gone") {
+    await db.update(previews).set({ status: "stopped", failure: "expired", stoppedAt: now }).where(eq(previews.id, preview.id));
+    return null;
+  }
+  // Counts as visited until the tests end, so another request's preview does not take its place meanwhile.
+  await db
+    .update(previews)
+    .set({ lastSeenAt: new Date(now.getTime() + Math.max(0, keepMs - IDLE_MS)) })
+    .where(eq(previews.id, preview.id));
+  const layout = await deps.sandbox.layout(preview.sandboxId, snapshot(preview).port);
+  const token = signGateEntry(gateKey(preview), now.getTime(), 540);
+  return `${deps.sandbox.url(preview.sandboxId, layout.gatePort)}${GATE_ENTER_PATH}?t=${token}`;
+}
+
 /** The masked logs of the latest test preview, as data for the configuration agent ("Ask the agent to fix"). */
 export async function lastTestLogs(db: DbOrTx, repo: Repo): Promise<{ failedAt: string; logs: Record<string, string> } | null> {
   const [latest] = await db

@@ -27,6 +27,7 @@ export type RequestEvent =
   | { type: "previewHealthy"; qa: boolean }
   | { type: "previewFailed" }
   | { type: "qaFinished" }
+  | { type: "qaRetried" } // a person starts the tests again on the same commit
   | { type: "buildFailed" }
   | { type: "changeAsked" } // the Requester wants something else, or a fix after QA
   | { type: "sentToValidator" }
@@ -58,6 +59,8 @@ export function next(state: RequestState, event: RequestEvent): RequestState | n
       return state === "preview_starting" ? "failed" : null;
     case "qaFinished":
       return state === "qa_running" ? "ready_for_requester" : null;
+    case "qaRetried":
+      return state === "ready_for_requester" ? "qa_running" : null;
     case "buildFailed":
       return state === "building" ? "failed" : null;
     case "changeAsked":

@@ -148,6 +148,24 @@ export function aiConfig(): AiConfig | null {
   };
 }
 
+export type StorageConfig = { provider: "vercel-blob"; token: string } | { provider: "local"; dir: string; url: string; secret: string };
+
+/**
+ * Where QA recordings and attached images are kept: a private Vercel Blob
+ * store (Vercel sets the token when the store is linked to the project). The
+ * local stand-in exists for tests and is ignored on a hosted deployment.
+ */
+export function storageConfig(): StorageConfig | null {
+  if (!isHosted() && read("STORAGE_PROVIDER") === "local") {
+    const dir = read("LOCAL_STORAGE_DIR");
+    const url = read("LOCAL_STORAGE_URL");
+    const secret = read("LOCAL_STORAGE_SECRET");
+    return dir && url && secret ? { provider: "local", dir, url: url.replace(/\/+$/, ""), secret } : null;
+  }
+  const token = read("BLOB_READ_WRITE_TOKEN");
+  return token ? { provider: "vercel-blob", token } : null;
+}
+
 export type SetupStatus = {
   auth: boolean;
   database: boolean;
@@ -156,6 +174,7 @@ export type SetupStatus = {
   github: boolean;
   sandbox: boolean;
   ai: boolean;
+  storage: boolean;
 };
 
 export function setupStatus(): SetupStatus {
@@ -167,6 +186,7 @@ export function setupStatus(): SetupStatus {
     github: githubApp() !== null,
     sandbox: sandboxConfig() !== null,
     ai: aiConfig() !== null,
+    storage: storageConfig() !== null,
   };
 }
 

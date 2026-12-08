@@ -4,13 +4,15 @@ import { expect, test, type APIRequestContext, type Browser } from "@playwright/
 import { freePort, tinyConfig } from "../support/local-sandbox";
 import { github, githubAccount, installWorkflows } from "./support/github";
 import { addSandboxRepo, connectClaude, latestRun } from "./support/preview";
-import { agentBuilds, AGENT_REPORT } from "./support/requests";
+import { agentBuilds, agentTests, AGENT_REPORT } from "./support/requests";
 import { acceptByApi, cookieHeader, createWorkspaceByApi, inviteByApi, person, sessionFor, type Person } from "./support/session";
 
 const as = (who: Person) => ({ headers: cookieHeader(who) });
 const SERVER = readFileSync(path.join(__dirname, "../support/fixtures/tiny-app/server.js"), "utf8");
 const changed = (heading: string) => ({ "server.js": SERVER.replace("Tiny app is running", heading) });
 const WORDS = "Our sales team needs a button on the orders page to export the list as a spreadsheet.";
+/** A real, tiny PNG (four grey pixels), so that the browser can show it. */
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR4nGNoAAMGCAUAKg4GARWeQtcAAAAASUVORK5CYII=", "base64");
 
 /**
  * A workspace ready for requests: a repository connected with its workflow
@@ -47,10 +49,10 @@ async function workspace(browser: Browser, request: APIRequestContext, baseURL: 
 
 const stage = (page: import("@playwright/test").Page) => page.getByTestId("request-stage");
 
-test.describe("a request, from the Requester's words to the CTO (PROMPT_MVP §4, §6.4 to §6.6)", () => {
-  test.describe.configure({ timeout: 150_000 });
+test.describe("a request, from the Requester's words to the CTO (PROMPT_MVP §4, §6.4 to §6.7)", () => {
+  test.describe.configure({ timeout: 240_000 });
 
-  test("the Requester describes, confirms the sheet, sees the result running, asks for a change and sends it to the CTO", async ({ browser, request, baseURL }) => {
+  test("the Requester describes, confirms the sheet, watches the filmed tests, asks for a fix and a change, and sends it to the CTO", async ({ browser, request, baseURL }) => {
     const { admin, slug, fullName, adminPage, ritaPage: page } = await workspace(browser, request, baseURL!, { preview: true });
 
     // Nothing yet; one action: a new request.
@@ -94,18 +96,67 @@ test.describe("a request, from the Requester's words to the CTO (PROMPT_MVP §4,
     expect(task.context).toMatchObject({ startFrom: "default", task: { request: { title: "Export the orders as a spreadsheet" }, changes: [] } });
     expect(task.context.branch).toBe("buildswipe/req-1-export-the-orders-as-a-spreadsheet");
 
-    // The screen asks again every 5 seconds: ready to review, with words a non-developer can read.
+    // The preview is healthy: the acceptance criteria are tested in a browser, in the repository's Actions, on Rita's secret.
+    await expect(stage(page)).toHaveAttribute("data-status", "qa_running", { timeout: 30_000 });
+    await expect(stage(page)).toContainText("Testing");
+    await expect(page.getByTestId("progress-preview")).toHaveAttribute("data-state", "done");
+    await expect(page.getByTestId("progress-testing")).toHaveAttribute("data-state", "running");
+    expect((await latestRun(fullName)).inputs).toMatchObject({ claude_secret: "CLAUDE_TOKEN_RITA", credential_mode: "subscription" });
+    const tested = await agentTests(request, fullName, [{ result: "passed" }, { result: "failed", reason: "The page shows an error after it loads." }]);
+    expect(tested.context).toMatchObject({ title: "Export the orders as a spreadsheet", criteria: ["On the home page, a visitor reads that there is an export button.", "The page still loads."], minutes: 19 });
+
+    // Ready to review, with words a non-developer can read, and one verdict per criterion.
     await expect(stage(page)).toHaveAttribute("data-status", "ready_for_requester", { timeout: 30_000 });
     await expect(stage(page)).toContainText("Ready to review");
     await expect(page.getByTestId("request-summary")).toHaveText(AGENT_REPORT.summary);
+    await expect(page.getByTestId("request-qa")).toHaveAttribute("data-status", "done");
+    await expect(page.getByTestId("qa-score")).toHaveAttribute("data-passed", "1");
+    await expect(page.getByTestId("qa-score")).toContainText("1 of 2 passed");
+    const results = page.getByTestId("qa-result");
+    await expect(results).toHaveCount(2);
+    await expect(results.nth(0)).toHaveAttribute("data-result", "passed");
+    await expect(results.nth(1)).toHaveAttribute("data-result", "failed");
+    await expect(results.nth(1)).toContainText("The page shows an error after it loads.");
     // The technical side is for the people who review.
     await expect(page.getByTestId("request-technical")).toHaveCount(0);
     await expect(page.getByTestId("request-logs")).toHaveCount(0);
+
+    // "Watch the tests": the player, failures first, playing the recording kept in our storage.
+    await page.getByTestId("watch-qa").click();
+    await expect(page.getByTestId("qa-player")).toBeVisible();
+    const tabs = page.getByTestId("qa-tab");
+    await expect(tabs).toHaveCount(2);
+    await expect(tabs.nth(0)).toHaveAttribute("data-result", "failed");
+    await expect(page.getByTestId("qa-criterion")).toHaveText("The page still loads.");
+    await expect(page.getByTestId("qa-reason")).toContainText("The page shows an error after it loads.");
+    await expect(page.getByTestId("qa-video")).toHaveAttribute("src", /\/files\/qa\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/1\.mp4\?/);
+    await expect.poll(() => page.getByTestId("qa-video").evaluate((video) => (video as HTMLVideoElement).currentTime), { timeout: 15_000 }).toBeGreaterThan(0.3);
+    await expect(page.getByTestId("qa-step")).toHaveCount(2);
+    await page.getByTestId("qa-close").click();
+    await expect(page.getByTestId("qa-player")).toBeHidden();
 
     // "Open preview": the agent's branch, running, behind the gate.
     const [preview] = await Promise.all([page.context().waitForEvent("page"), page.getByTestId("open-request-preview").click()]);
     await expect(preview.getByRole("heading", { name: "Tiny app has an export button" })).toBeVisible({ timeout: 30_000 });
     await preview.close();
+
+    // A test failed: the one thing to do is "Request a fix". The agent goes back to the same branch with the report.
+    await expect(page.getByTestId("ask-fix")).toBeVisible();
+    await page.getByTestId("ask-fix").click();
+    await expect(stage(page)).toHaveAttribute("data-status", "building");
+    await expect(page.getByTestId("request-feedback").locator('[data-kind="qa"]')).toContainText("From the tests");
+    await expect(page.getByTestId("request-feedback")).toContainText('Criterion 2 (failed): "The page still loads". What the tester saw: The page shows an error after it loads.');
+    const fixed = await agentBuilds(request, fullName, changed("Tiny app has a working export button"));
+    expect(fixed.context).toMatchObject({ startFrom: "branch", branch: task.context.branch });
+    expect(fixed.context.task.changes).toHaveLength(1);
+    expect(fixed.context.task.changes[0]).toMatchObject({ askedBy: "qa" });
+    expect(fixed.context.task.changes[0]!.text).toContain("The page shows an error after it loads.");
+    // The new commit is tested again, and this time everything passes.
+    await expect(stage(page)).toHaveAttribute("data-status", "qa_running", { timeout: 30_000 });
+    await agentTests(request, fullName, [{ result: "passed" }, { result: "passed" }]);
+    await expect(stage(page)).toHaveAttribute("data-status", "ready_for_requester", { timeout: 30_000 });
+    await expect(page.getByTestId("qa-score")).toHaveAttribute("data-passed", "2");
+    await expect(page.getByTestId("ask-fix")).toHaveCount(0);
 
     // "Request a change": the agent goes back to the same branch with Rita's words.
     await page.getByTestId("ask-change").click();
@@ -114,8 +165,22 @@ test.describe("a request, from the Requester's words to the CTO (PROMPT_MVP §4,
     await expect(stage(page)).toHaveAttribute("data-status", "building");
     await expect(page.getByTestId("request-feedback")).toContainText("Say that the button is blue.");
     const second = await agentBuilds(request, fullName, changed("Tiny app has a blue export button"));
-    expect(second.context).toMatchObject({ startFrom: "branch", branch: task.context.branch, task: { changes: [{ askedBy: "requester", text: "Say that the button is blue." }] } });
+    expect(second.context).toMatchObject({ startFrom: "branch", branch: task.context.branch });
+    expect(second.context.task.changes.at(-1)).toEqual({ askedBy: "requester", text: "Say that the button is blue." });
+
+    // This time the test run dies on the runner: the request is ready all the same, says the tests did not run, and offers to run them again.
+    await expect(stage(page)).toHaveAttribute("data-status", "qa_running", { timeout: 30_000 });
+    await agentTests(request, fullName, [], { failAt: "Install the browser" });
     await expect(stage(page)).toHaveAttribute("data-status", "ready_for_requester", { timeout: 30_000 });
+    await expect(page.getByTestId("request-qa")).toHaveAttribute("data-status", "failed");
+    await expect(page.getByTestId("qa-not-run")).toContainText("The tests could not run.");
+    await expect(page.getByTestId("watch-qa")).toHaveCount(0);
+    await expect(page.getByTestId("ask-fix")).toHaveCount(0);
+    await page.getByTestId("rerun-qa").click();
+    await expect(stage(page)).toHaveAttribute("data-status", "qa_running");
+    await agentTests(request, fullName, [{ result: "passed" }, { result: "blocked", reason: "The sign-in page asks for a code sent by e-mail.", filmed: false }]);
+    await expect(stage(page)).toHaveAttribute("data-status", "ready_for_requester", { timeout: 30_000 });
+    await expect(page.getByTestId("qa-result").nth(1)).toHaveAttribute("data-result", "blocked");
     const [again] = await Promise.all([page.context().waitForEvent("page"), page.getByTestId("open-request-preview").click()]);
     await expect(again.getByRole("heading", { name: "Tiny app has a blue export button" })).toBeVisible({ timeout: 30_000 });
     await again.close();
@@ -146,6 +211,16 @@ test.describe("a request, from the Requester's words to the CTO (PROMPT_MVP §4,
     await expect(adminPage.getByTestId("request-pull")).toHaveAttribute("href", /\/pull\/\d+$/);
     await expect(adminPage.getByTestId("request-technical")).toContainText(AGENT_REPORT.technicalDetails);
     await expect(adminPage.getByTestId("request-logs").getByTestId("step-health")).toHaveAttribute("data-state", "done");
+    // The reviewers see the same verdicts and recordings.
+    await expect(adminPage.getByTestId("qa-score")).toContainText("1 of 2 passed");
+    await adminPage.getByTestId("watch-qa").click();
+    // A test that could not run has nothing to show; the one that passed has its recording.
+    await expect(adminPage.getByTestId("qa-tab").nth(0)).toHaveAttribute("data-result", "blocked");
+    await expect(adminPage.getByTestId("qa-no-video")).toBeVisible();
+    await adminPage.getByTestId("qa-tab").nth(1).click();
+    await expect(adminPage.getByTestId("qa-video")).toHaveAttribute("src", /\/0\.mp4\?/);
+    await adminPage.getByTestId("qa-close").click();
+    await expect(adminPage.getByTestId("ask-fix")).toHaveCount(0);
     await expect(adminPage.getByTestId("send-request")).toHaveCount(0);
     expect(admin.handle).toBeTruthy();
   });
@@ -163,10 +238,37 @@ test.describe("a request, from the Requester's words to the CTO (PROMPT_MVP §4,
     await expect(page.getByTestId("request-questions")).toHaveCount(0);
     await expect(page.getByTestId("sheet-form")).toHaveAttribute("data-source", "ai");
 
+    // Images are optional: a screenshot goes from this browser straight to the storage, and can be removed while the sheet is open.
+    await expect(page.getByRole("heading", { name: "Images (optional)" })).toBeVisible();
+    await expect(page.getByTestId("request-images")).toContainText("up to 5 MB each, three at most");
+    await page.getByTestId("image-input").setInputFiles({ name: "notes.gif", mimeType: "image/gif", buffer: Buffer.from("GIF89a") });
+    await expect(page.getByTestId("image-error")).toHaveText("Only PNG, JPEG and WebP images can be attached.");
+    await page.getByTestId("image-input").setInputFiles({ name: "huge.png", mimeType: "image/png", buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
+    await expect(page.getByTestId("image-error")).toHaveText("This image is larger than 5 MB.");
+    await page.getByTestId("image-input").setInputFiles({ name: "orders page.png", mimeType: "image/png", buffer: PIXEL });
+    await expect(page.getByTestId("request-image")).toHaveCount(1);
+    await expect(page.getByTestId("image-error")).toHaveCount(0);
+    const picture = page.getByTestId("request-image").locator("img");
+    await expect(picture).toHaveAttribute("alt", "orders page.png");
+    await expect.poll(() => picture.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await page.getByTestId("remove-image").click();
+    await expect(page.getByTestId("request-image")).toHaveCount(0);
+    await page.getByTestId("image-input").setInputFiles({ name: "orders page.png", mimeType: "image/png", buffer: PIXEL });
+    await expect(page.getByTestId("request-image")).toHaveCount(1);
+
     await page.getByTestId("confirm-request").click();
     await expect(stage(page)).toHaveAttribute("data-status", "building");
+    // Confirmed: the image stays with the request, and can no longer be changed.
+    await expect(page.getByTestId("request-image")).toHaveCount(1);
+    await expect(page.getByTestId("add-image")).toHaveCount(0);
+    await expect(page.getByTestId("remove-image")).toHaveCount(0);
     // The agent touched an environment file and a migration: nothing is published.
-    await agentBuilds(request, fullName, { "src/orders.js": "export const orders = [];\n", ".env.production": "A=1\n", "db/migrations/004.sql": "-- x\n" });
+    const withImage = await agentBuilds(request, fullName, { "src/orders.js": "export const orders = [];\n", ".env.production": "A=1\n", "db/migrations/004.sql": "-- x\n" });
+    // Its job found the image next to the task, under a name of ours, behind a link that works for a few minutes.
+    expect(withImage.context.attachments?.map((item) => item.file)).toEqual(["image-1.png"]);
+    const downloaded = await fetch(withImage.context.attachments![0]!.url);
+    expect(downloaded.status).toBe(200);
+    expect(Buffer.from(await downloaded.arrayBuffer()).equals(PIXEL)).toBe(true);
     await expect(stage(page)).toHaveAttribute("data-status", "failed", { timeout: 20_000 });
     await expect(page.getByTestId("request-failure")).toHaveAttribute("data-failure", "protectedPaths");
     await expect(page.getByTestId("request-failure")).toContainText("files it is not allowed to touch");

@@ -237,3 +237,48 @@ Pour reprendre après une interruption : lire `CLAUDE.md`, puis la dernière ent
 - `npm run typecheck` (et non `tsc` seul) est nécessaire après l'ajout d'une route : les types `PageProps<…>` sont générés.
 - Les tests qui partagent le dépôt Git local de la sandbox de remplacement doivent repartir d'une branche propre (`commitLocalBranch(…, restart)`).
 
+
+## Session 6 — 8 décembre 2026 (étape 6)
+
+### État
+
+- **Étape 6 : construite et testée ici, de l'aperçu prêt jusqu'aux vidéos regardées par le Requester et l'Admin, avec les services de remplacement (GitHub, sandbox, stockage). Rien n'a tourné sur les vrais services.**
+- **Version en ligne des étapes 5 et 6 : non contrôlée.** La session auxiliaire qui peut ouvrir `buildswipe.vercel.app` n'a pas exécuté mes deux dernières demandes (elle attend un accord du fondateur de son côté). Le dernier contrôle en ligne reste celui de l'étape 4 (session 5).
+
+### Ce qui existe
+
+- **Étape « Testing »** dans le suivi d'une demande : dès que l'aperçu est prêt, un workflow `buildswipe-qa.yml` démarre dans le dépôt du client, sur le secret Claude du Requester.
+- **L'agent de QA** pilote un vrai navigateur sur l'aperçu, à travers notre seul outil (`src/features/qa/runner/driver.mjs`) : une vidéo par critère, étapes horodatées, verdict `passed` / `failed` / `blocked` avec une raison d'une ligne, un seul nouvel essai, délai 15 min + 2 min par critère (45 au plus).
+- **Vidéos** converties en MP4 sur la machine GitHub, envoyées une par une vers notre stockage par lien signé, puis supprimées de la machine. Gardées 30 jours.
+- **Stockage** (`src/server/storage`) : Vercel Blob privé, liens signés courts ; un magasin local pour les tests. Nouvelle ligne « QA recordings storage (Vercel Blob) » sur `/setup`.
+- **Résultats dans la demande** : score (par exemple 1/2), liste des critères avec verdict et raison, lecteur vidéo (le même qu'à l'étape 1, nourri par de vraies vidéos), boutons **Request a fix** (renvoie l'agent de code avec le rapport) et **Run the tests again** (quand les tests n'ont pas pu tourner).
+- **Images jointes** à une demande (3 au plus, 5 Mo, PNG/JPEG/WebP), avant la confirmation ; l'agent de code les reçoit comme fichiers.
+- Fichiers de workflow **version 4** (troisième fichier, et téléchargement des images dans le workflow de code).
+- Base : tables `qa_runs` et `request_attachments`, colonnes `qa_enabled` et `qa_notes` sur `repos` (migration `0004_qa`). Routes : `/api/runs/qa/start`, `/upload`, `/result` (workflows) ; `/api/w/<espace>/requests/<id>/qa` et `…/attachments` (écrans).
+
+### Vérifié ici
+
+- `npm run check` vert : typage, lint, **369 tests unitaires**, **200 tests de bout en bout** (téléphone + ordinateur ; 4 ignorés comme avant).
+- **Les scripts de QA tournent pour de vrai** dans les tests : le pilote est conduit par le client officiel du protocole d'outils, avec un vrai Chromium sur une petite application ; la conversion en MP4 (H.264, 1024×640) et les envois sont réels ; le délai dépassé donne bien des critères `blocked` ; un lien vers un autre site est coupé et le navigateur revient.
+- Dans un vrai navigateur, téléphone et ordinateur : demande → aperçu → **Testing** → 1 réussi / 1 échoué → lecteur qui lit la vidéo depuis le stockage → **Request a fix** → nouvel agent → nouveaux tests tous réussis → tests en panne → **Run the tests again** → envoi au CTO → l'Admin voit les verdicts et le lecteur. Ajout, retrait et refus d'images ; l'image arrive dans la tâche de l'agent.
+- Sécurité : un « passed » sans vidéo dans notre stockage est gardé « blocked » ; une exécution de code ne peut pas utiliser les routes de QA et inversement ; une ancienne exécution de QA ne peut plus rien envoyer ; une autre entreprise reçoit « introuvable » pour les vidéos et les images ; les liens signés ne valent que pour un fichier ; valeur en forme de clé Claude refusée sur chaque nouvelle route.
+- Captures d'écran regardées : résultats des tests, lecteur, images jointes (téléphone).
+
+### À vérifier avec les vrais comptes (rien de ceci n'a tourné en vrai)
+
+1. **Une vraie exécution du workflow de QA** : `--mcp-config` et le mode `dontAsk` dans `claude_args`, le refus effectif des outils d'origine, l'installation de Chromium et de `ffmpeg` sur la machine GitHub, la durée réelle, et surtout **la qualité du jugement de l'agent** (ses verdicts sont-ils justes ?).
+2. **Vercel Blob réel** : création d'un magasin **privé** (libellés de l'écran non vérifiés), envoi par lien signé depuis la machine GitHub et depuis un navigateur (règles CORS pour les images), lecture d'une vidéo sur iPhone (lecture partielle `Range`), suppression automatique après 30 jours, région du magasin.
+3. **E2B réel** : une sandbox qui reste éveillée pendant toute la QA (jusqu'à 45 minutes ; l'offre Hobby limite une session à 1 heure).
+4. Les points des sessions 3, 4 et 5 restent ouverts.
+
+### Prochaine étape
+
+Étape 7 : les vraies cartes du deck (demandes en attente du Validator), « What changes » écrit par notre IA à partir du vrai diff, calcul du risque, fusion par le Validator, refus, demande de changements.
+
+### Pièges rencontrés
+
+- Un clic qui mène hors de l'aperçu laissait le navigateur de test sur une page d'erreur vide : le pilote revient maintenant en arrière et le dit à l'agent.
+- Après toute modification de `driver.mjs` ou `finish.mjs`, relancer `node scripts/gen-qa-sources.mjs` (un test échoue sinon).
+- État combiné des « statuts » GitHub : sans aucun statut, GitHub répond `pending` (lu dans sa documentation) ; à ne pas confondre avec « en cours » à l'étape 7.
+- `npm run check` s'arrête au premier échec : un test unitaire rouge empêche les tests de navigateur de tourner. Toujours lire la dernière ligne.
+- Une capture « pleine page » est coupée (la page défile dans un cadre) : faire défiler puis capturer la fenêtre.

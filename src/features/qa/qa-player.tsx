@@ -166,7 +166,9 @@ function Recording({
   const [failed, setFailed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
 
-  const duration = criterion.durationSec;
+  // A test can have a verdict and no recording (it was blocked before the browser opened, or the file is gone).
+  const missing = criterion.videoUrl === "";
+  const duration = Math.max(criterion.durationSec, 0.1);
 
   // Start as soon as the recording is shown, unless the person prefers less motion.
   useEffect(() => {
@@ -254,9 +256,9 @@ function Recording({
           ref={stageRef}
           className="group relative overflow-hidden rounded-base border bg-surface fullscreen:flex fullscreen:items-center fullscreen:rounded-none fullscreen:border-0 fullscreen:bg-scrim"
         >
-          {failed ? (
-            <div className="flex aspect-8/5 items-center justify-center p-2 text-center text-small text-muted">
-              {m.qa.videoError}
+          {failed || missing ? (
+            <div className="flex aspect-8/5 items-center justify-center p-2 text-center text-small text-muted" data-testid="qa-no-video">
+              {missing ? m.qa.noVideo : m.qa.videoError}
             </div>
           ) : (
             <button
@@ -271,7 +273,7 @@ function Recording({
                 data-testid="qa-video"
                 className="block aspect-8/5 w-full bg-surface object-contain"
                 src={criterion.videoUrl}
-                poster={criterion.posterUrl}
+                poster={criterion.posterUrl || undefined}
                 muted
                 playsInline
                 preload="metadata"
@@ -373,7 +375,7 @@ function Recording({
         >
           <ChevronLeft aria-hidden size={20} className="rtl:rotate-180" />
         </Button>
-        <Button variant="primary" onClick={toggle} disabled={failed} data-testid="qa-toggle" className="flex-1">
+        <Button variant="primary" onClick={toggle} disabled={failed || missing} data-testid="qa-toggle" className="flex-1">
           {playing ? <Pause aria-hidden size={20} /> : <Play aria-hidden size={20} />}
           {playing ? m.qa.pause : m.qa.play}
         </Button>
@@ -388,7 +390,7 @@ function Recording({
         </Button>
         <Button
           onClick={toggleFullscreen}
-          disabled={failed}
+          disabled={failed || missing}
           aria-label={fullscreen ? m.qa.exitFullscreen : m.qa.fullscreen}
           data-testid="qa-fullscreen"
           className="px-1.5"

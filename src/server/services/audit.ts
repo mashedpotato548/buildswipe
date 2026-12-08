@@ -24,7 +24,12 @@ export type AuditAction =
   | "request.changeAsked"
   | "request.retried"
   | "request.sent"
-  | "request.pullOpened";
+  | "request.pullOpened"
+  | "request.qaStarted"
+  | "request.qaFinished"
+  | "request.fixAsked"
+  | "request.attachmentAdded"
+  | "request.attachmentRemoved";
 
 /** Appends one line to the workspace's audit log. Rows are never updated or deleted by the app. */
 export async function recordAudit(
