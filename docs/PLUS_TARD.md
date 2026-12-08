@@ -27,3 +27,10 @@ Idées notées en chemin, hors périmètre du MVP. On n'y touche pas maintenant.
 - **Aperçus restés ouverts après la désinstallation de l'App** : aujourd'hui ils s'éteignent seuls (pause à 15 minutes, destruction à 7 jours) ; les détruire tout de suite.
 - **Plusieurs applications dans un même dépôt** (monorepo avec deux serveurs) : une seule commande de démarrage par dépôt pour l'instant.
 - **Autres bases** (MySQL, MongoDB) dans le gabarit de sandbox.
+- **Liste de commandes de l'agent par dépôt** : aujourd'hui une liste générale (npm, pnpm, yarn, bun, node, python, pip, pytest, composer, php, make) ; un dépôt en Go, Ruby ou Java demandera d'en ajouter, idéalement depuis ses réglages.
+- **Cacher les variables d'environnement aux sous-processus de l'agent** (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, lu dans la documentation de l'action) : une barrière de plus, à essayer sur une vraie exécution.
+- **Branches d'attente oubliées** (`buildswipe/staged/…`) quand une exécution meurt entre la poussée et notre lecture : les supprimer au passage suivant ou par un ménage périodique.
+- **Annuler une demande** (brouillon ou en cours) et arrêter l'exécution GitHub correspondante.
+- **Suggestions de l'IA pendant la saisie** de la fiche (réécrire un critère, proposer un test).
+- **Lien « Requests » dans la barre pour un Validator** : il voit déjà la liste par son adresse ; ses cartes arrivent à l'étape 7.
+- **Fiche en français ou en arabe** : aujourd'hui toujours en anglais, quelle que soit la langue de la demande.

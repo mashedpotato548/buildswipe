@@ -6,24 +6,16 @@ import { ChevronLeft, ExternalLink } from "lucide-react";
 import { Button, buttonClass, LinkButton } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Status, type Tone } from "@/components/ui/status";
-import { PageFrame, Rows, Section } from "@/features/shell/page-frame";
+import { PageFrame, Section } from "@/features/shell/page-frame";
 import { m } from "@/i18n";
 import { api } from "@/lib/api";
 import { POLL_MS, usePolling } from "@/lib/use-polling";
 import type { PreviewPageData } from "@/server/services/preview-page";
 import { ENV_SOURCES, GENERATORS, RUNTIMES, SERVICES, type PreviewConfig } from "./config";
 import { BLANK_CONFIG, fromDraft, sameDraft, toDraft, type ConfigDraft, type EnvDraft } from "./draft";
-import type { StepView } from "./phases";
+import { PreviewSteps } from "./preview-steps";
 
 const t = m.preview;
-
-const stepTone: Record<StepView["state"], Tone> = {
-  done: "positive",
-  running: "caution",
-  failed: "negative",
-  waiting: "neutral",
-  skipped: "neutral",
-};
 
 const previewTone = { starting: "caution", ready: "positive", failed: "negative", stopped: "neutral" } as const satisfies Record<string, Tone>;
 
@@ -253,32 +245,7 @@ export function PreviewScreen({ slug, initial }: { slug: string; initial: Previe
                 {preview.status === "ready" ? <p className="text-muted">{t.test.healthy}</p> : null}
                 {preview.failure === "timedOut" ? <p className="text-muted">{t.test.timedOut}</p> : null}
                 {preview.failure === "expired" ? <p className="text-muted">{t.test.expired}</p> : null}
-                <Rows data-testid="preview-steps">
-                  {preview.steps.map((step) => {
-                    const log = preview.logs.find((entry) => entry.phase === step.phase);
-                    return (
-                      <li key={step.phase} className="flex flex-col gap-1 p-1.5" data-testid={`step-${step.phase}`} data-state={step.state}>
-                        <div className="flex items-center gap-1.5">
-                          <p className="min-w-0 flex-1">{t.test.steps[step.phase]}</p>
-                          <Status tone={stepTone[step.state]} className="shrink-0 text-small">
-                            {t.test.stepStates[step.state]}
-                          </Status>
-                        </div>
-                        {log ? (
-                          <details open={step.state === "failed" || step.state === "running"}>
-                            <summary className="text-small text-muted">{t.test.logs}</summary>
-                            <pre
-                              className="mt-0.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-base border bg-bg p-1 font-mono text-small"
-                              data-testid={`log-${step.phase}`}
-                            >
-                              {log.text || t.test.noLogs}
-                            </pre>
-                          </details>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </Rows>
+                <PreviewSteps preview={preview} />
               </>
             ) : null}
             <div className="flex flex-wrap items-center gap-1">

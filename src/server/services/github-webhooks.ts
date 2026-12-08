@@ -3,6 +3,7 @@ import { githubRepoGrants, repos, webhookDeliveries } from "../db/schema";
 import type { Db } from "../db/types";
 import type { GitHub } from "../github/client";
 import { settleFromWebhook } from "./claude-links";
+import { afterBuildRun, type RequestDeps } from "./requests";
 import { settleJobFromWebhook } from "./workflow-jobs";
 
 /**
@@ -27,6 +28,8 @@ export async function handleDelivery(
   github: GitHub,
   delivery: { id: string; event: string; payload: unknown },
   now = new Date(),
+  /** What a request needs to move on when its build ends. Without it, the request's own screen catches up. */
+  requestDeps: RequestDeps | null = null,
 ): Promise<DeliveryResult> {
   const [seen] = await db
     .select({ id: webhookDeliveries.deliveryId })
@@ -35,7 +38,7 @@ export async function handleDelivery(
     .limit(1);
   if (seen) return "duplicate";
 
-  const handled = await apply(db, github, delivery.event, delivery.payload, now);
+  const handled = await apply(db, github, delivery.event, delivery.payload, now, requestDeps);
   // Recorded only after success: if we failed, GitHub's redelivery must be processed.
   await db
     .insert(webhookDeliveries)
@@ -44,7 +47,7 @@ export async function handleDelivery(
   return handled ? "handled" : "ignored";
 }
 
-async function apply(db: Db, github: GitHub, event: string, payload: unknown, now: Date): Promise<boolean> {
+async function apply(db: Db, github: GitHub, event: string, payload: unknown, now: Date, requestDeps: RequestDeps | null): Promise<boolean> {
   if (!isObject(payload)) return false;
   const action = str(payload.action);
 
@@ -88,7 +91,9 @@ async function apply(db: Db, github: GitHub, event: string, payload: unknown, no
     if (runId === null || githubRepoId === null) return false;
     // Any other mode is a job whose result we are waiting for (the configuration agent).
     if (title?.[1] && title[2] && title[1] !== "test") {
-      return settleJobFromWebhook(db, github, { githubRepoId, runId, ref: title[2] }, now);
+      const job = await settleJobFromWebhook(db, github, { githubRepoId, runId, ref: title[2] }, now);
+      if (job && requestDeps) await afterBuildRun(db, requestDeps, job, now);
+      return job !== null;
     }
     return settleFromWebhook(db, github, { githubRepoId, runId, checkRef: title?.[2] ?? null }, now);
   }

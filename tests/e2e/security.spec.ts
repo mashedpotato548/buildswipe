@@ -121,10 +121,19 @@ test.describe("permissions are decided by the server", () => {
       request.post("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/preview/test"),
       request.delete("/api/w/acme/repos/00000000-0000-4000-8000-000000000000/preview/test"),
       request.post("/api/w/acme/previews/00000000-0000-4000-8000-000000000000/enter"),
-      // The two doors of our workflow files: a run token, or nothing.
+      request.get("/api/w/acme/requests"),
+      request.post("/api/w/acme/requests", { data: { repoId: "00000000-0000-4000-8000-000000000000", text: "Add an export button." } }),
+      request.get("/api/w/acme/requests/00000000-0000-4000-8000-000000000000"),
+      request.put("/api/w/acme/requests/00000000-0000-4000-8000-000000000000", { data: { spec: {} } }),
+      request.post("/api/w/acme/requests/00000000-0000-4000-8000-000000000000", { data: { action: "confirm" } }),
+      // The doors of our workflow files: a run token, or nothing.
       request.get("/api/runs/context"),
       request.post("/api/runs/result", { data: { version: 1 } }),
       request.get("/api/runs/context", { headers: { authorization: "Bearer not.a-token" } }),
+      request.post("/api/runs/publish", { data: { files: ["a.js"], report: "{}" } }),
+      request.post("/api/runs/pushed", { data: {} }),
+      request.post("/api/runs/tick", { data: {} }),
+      request.post("/api/runs/publish", { data: { files: ["a.js"], report: "{}" }, headers: { authorization: "Bearer not.a-token" } }),
     ];
     for (const response of await Promise.all(calls)) expect(response.status(), response.url()).toBe(401);
     // The return from GitHub is a navigation: signed out, it leads to the sign-in page and does nothing.
@@ -201,6 +210,12 @@ test.describe("no Claude credential passes through the app (PROMPT_MVP §5.1, §
       ["delete", `/api/w/${slug}/repos/${id}/preview/test`],
       ["post", `/api/w/${slug}/previews/${id}/enter`],
       ["post", "/api/runs/result"],
+      ["post", `/api/w/${slug}/requests`],
+      ["put", `/api/w/${slug}/requests/${id}`],
+      ["post", `/api/w/${slug}/requests/${id}`],
+      ["post", "/api/runs/publish"],
+      ["post", "/api/runs/pushed"],
+      ["post", "/api/runs/tick"],
     ];
     for (const [method, path] of targets) {
       // In a field the route knows, and hidden deep in one it does not.

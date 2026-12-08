@@ -38,15 +38,33 @@ export function interpretTestRun(conclusion: string | null, jobs: Job[]): TestOu
 /** A test with no answer after this long is reported as failed instead of spinning forever. */
 export const TEST_TIMEOUT_MS = 10 * 60 * 1000;
 
-/** Why a job of the configuration agent did not bring back an answer. */
-export type JobRunFailure = TestFailure | "agentFailed" | "exchangeFailed";
+/** Why a job of an agent did not bring back its work. */
+export type JobRunFailure =
+  | TestFailure
+  | "agentFailed" // Claude Code stopped with an error (out of turns, quota, crash)
+  | "exchangeFailed" // the run could not talk to BuildSwipe
+  | "noChanges" // the coding agent changed no file, or far too many
+  | "applyFailed" // its changes could not be applied on the branch
+  | "refused" // BuildSwipe refused the changes (protected paths)
+  | "pushFailed"; // GitHub refused the push
 
-/** Same reading for the "preview-config" job, which has three steps of its own. */
+const STEP_FAILURES: Record<string, JobRunFailure> = {
+  [STEP.analyse]: "agentFailed",
+  [STEP.code]: "agentFailed",
+  [STEP.fetchTask]: "exchangeFailed",
+  [STEP.sendResult]: "exchangeFailed",
+  [STEP.pushed]: "exchangeFailed",
+  [STEP.collect]: "noChanges",
+  [STEP.apply]: "applyFailed",
+  [STEP.review]: "refused",
+  [STEP.push]: "pushFailed",
+};
+
+/** Same reading for the jobs of the configuration agent and of the coding agent, which have steps of their own. */
 export function interpretJobRun(conclusion: string | null, jobs: Job[]): { status: "ok" } | { status: "failed"; failure: JobRunFailure } {
   const outcome = interpretTestRun(conclusion, jobs);
-  if (outcome.status === "ok" || outcome.failure !== "other") return outcome;
+  if (outcome.status === "ok" || (outcome.failure !== "other" && outcome.failure !== "timedOut")) return outcome;
   const failedStep = jobs.flatMap((job) => job.steps).find((step) => step.conclusion === "failure");
-  if (failedStep?.name === STEP.analyse) return { status: "failed", failure: "agentFailed" };
-  if (failedStep?.name === STEP.fetchTask || failedStep?.name === STEP.sendResult) return { status: "failed", failure: "exchangeFailed" };
-  return outcome;
+  const known = failedStep ? STEP_FAILURES[failedStep.name] : undefined;
+  return known ? { status: "failed", failure: known } : outcome;
 }

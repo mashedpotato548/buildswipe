@@ -19,7 +19,7 @@ import {
 } from "@/features/preview/phases";
 import { renderCloneScript, renderEnvFile, renderRunScript, shellQuote } from "@/features/preview/run-script";
 import { seal, unseal } from "../crypto";
-import { previewConfigs, previewLogs, previews, repos } from "../db/schema";
+import { previewConfigs, previewLogs, previews, repos, requests } from "../db/schema";
 import type { Db, DbOrTx } from "../db/types";
 import { AppError } from "../errors";
 import { deriveFromGateKey, signGateEntry } from "../gate-token";
@@ -42,7 +42,7 @@ export type Preview = typeof previews.$inferSelect;
 export type PreviewDeps = { github: GitHub | null; sandbox: SandboxProvider };
 
 /** How many sandboxes a workspace may have alive (starting or ready) at the same time. */
-export const MAX_ACTIVE_SANDBOXES = 3;
+export const MAX_ACTIVE_SANDBOXES = 6;
 /** A preview that has no sandbox this long after its start will never have one. */
 const SANDBOX_CREATION_MS = 120_000;
 
@@ -351,39 +351,129 @@ export async function startTestPreview(db: Db, deps: PreviewDeps, scope: Scope, 
 
   await stopRepoPreviews(db, deps.sandbox, repo, "test", now);
 
+  const created = await createPreview(db, deps, repo, { kind: "test", requestId: null, ref: repo.defaultBranch, config, startedBy: scope.userId }, now);
+  await recordAudit(db, {
+    orgId: scope.orgId,
+    actorId: scope.userId,
+    action: "preview.started",
+    detail: { repo: `${repo.owner}/${repo.name}`, kind: "test" },
+  });
+  return toView(db, await advancePreview(db, deps, repo, created, now));
+}
+
+/**
+ * Takes a place under the workspace's ceiling and records the preview. A
+ * request's preview may take the place of the ready preview that was visited
+ * least recently: that sandbox was asleep, and its request can restart it.
+ */
+async function createPreview(
+  db: Db,
+  deps: PreviewDeps,
+  repo: Repo,
+  input: { kind: "test" | "request"; requestId: string | null; ref: string; config: PreviewConfig; startedBy: string | null },
+  now: Date,
+): Promise<Preview> {
   const id = crypto.randomUUID();
+  let evicted: Preview | null = null;
   const created = await db.transaction(async (tx) => {
     // One workspace at a time through this check, so two starts cannot both take the last place.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`sandboxes:${scope.orgId}`}))`);
-    const [alive] = await tx
-      .select({ count: sql<number>`count(*)::int` })
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`sandboxes:${repo.orgId}`}))`);
+    const alive = await tx
+      .select()
       .from(previews)
-      .where(and(eq(previews.orgId, scope.orgId), inArray(previews.status, [...ACTIVE])));
-    if ((alive?.count ?? 0) >= MAX_ACTIVE_SANDBOXES) throw new AppError("sandboxLimit");
+      .where(and(eq(previews.orgId, repo.orgId), inArray(previews.status, [...ACTIVE])));
+    if (alive.length >= MAX_ACTIVE_SANDBOXES) {
+      const idle = alive
+        .filter((preview) => preview.status === "ready" && preview.kind === "request" && now.getTime() - (preview.lastSeenAt ?? preview.createdAt).getTime() > IDLE_MS)
+        .sort((a, b) => (a.lastSeenAt ?? a.createdAt).getTime() - (b.lastSeenAt ?? b.createdAt).getTime())[0];
+      if (input.kind !== "request" || !idle) throw new AppError("sandboxLimit");
+      const [stopped] = await tx
+        .update(previews)
+        .set({ status: "stopped", failure: "replaced", stoppedAt: now })
+        .where(and(eq(previews.id, idle.id), eq(previews.status, "ready")))
+        .returning();
+      if (!stopped) throw new AppError("sandboxLimit");
+      evicted = stopped;
+    }
     const [row] = await tx
       .insert(previews)
       .values({
         id,
-        orgId: scope.orgId,
+        orgId: repo.orgId,
         repoId: repo.id,
-        kind: "test",
-        ref: repo.defaultBranch,
+        kind: input.kind,
+        requestId: input.requestId,
+        ref: input.ref,
         gateKey: seal("preview-gate", gateContext(id), randomBytes(32).toString("hex")),
-        config: config as unknown as Record<string, unknown>,
-        startedBy: scope.userId,
+        config: input.config as unknown as Record<string, unknown>,
+        startedBy: input.startedBy,
         createdAt: now,
       })
       .returning();
-    await recordAudit(tx, {
-      orgId: scope.orgId,
-      actorId: scope.userId,
-      action: "preview.started",
-      detail: { repo: `${repo.owner}/${repo.name}`, kind: "test" },
-    });
     return row;
   });
   if (!created) throw new AppError("notFound");
-  return toView(db, await advancePreview(db, deps, repo, created, now));
+  if (evicted) await killQuietly(deps.sandbox, (evicted as Preview).sandboxId);
+  return created;
+}
+
+/** Whether this repository can run a preview right now: a reviewed configuration, supported, with every test value. */
+export async function previewPossible(db: DbOrTx, repo: Repo): Promise<PreviewConfig | null> {
+  const config = readStoredConfig(await configRow(db, repo));
+  if (!config || !config.supported) return null;
+  const provided = await decryptValues(db, repo);
+  return missingValues(config, new Set(provided.keys())).length > 0 ? null : config;
+}
+
+/**
+ * The preview of one request (PROMPT_MVP §6.6): the branch the agent just
+ * pushed, with the repository's reviewed configuration. A new commit replaces
+ * the previous preview of the same request.
+ */
+export async function startRequestPreview(
+  db: Db,
+  deps: PreviewDeps,
+  repo: Repo,
+  input: { requestId: string; branch: string; startedBy: string | null },
+  now = new Date(),
+): Promise<{ ok: true; preview: Preview } | { ok: false; reason: "noConfig" | "limit" }> {
+  const config = await previewPossible(db, repo);
+  if (!config) return { ok: false, reason: "noConfig" };
+  await stopRequestPreviews(db, deps.sandbox, input.requestId, now);
+  try {
+    await consumeRate(db, `sandboxStart:${repo.orgId}`, RATE_RULES.sandboxStart, now);
+    const created = await createPreview(db, deps, repo, { kind: "request", requestId: input.requestId, ref: input.branch, config, startedBy: input.startedBy }, now);
+    return { ok: true, preview: await advancePreview(db, deps, repo, created, now) };
+  } catch (error) {
+    if (error instanceof AppError && (error.code === "sandboxLimit" || error.code === "rateLimited")) return { ok: false, reason: "limit" };
+    throw error;
+  }
+}
+
+/** The latest preview of a request, as stored. */
+export async function requestPreview(db: DbOrTx, requestId: string): Promise<Preview | null> {
+  const [latest] = await db
+    .select()
+    .from(previews)
+    .where(eq(previews.requestId, requestId))
+    .orderBy(desc(previews.createdAt), asc(previews.id))
+    .limit(1);
+  return latest ?? null;
+}
+
+/** Ends the previews of a request: a new commit arrived, or the request was merged or rejected. */
+export async function stopRequestPreviews(db: DbOrTx, sandbox: SandboxProvider | null, requestId: string, now = new Date()): Promise<void> {
+  const live = await db
+    .select()
+    .from(previews)
+    .where(and(eq(previews.requestId, requestId), inArray(previews.status, [...ACTIVE])));
+  for (const preview of live) await stop(db, sandbox, preview, now);
+}
+
+/** A preview as the screens show it. `withLogs` is for the people who may read logs (PROMPT_MVP §6.6: the CTO). */
+export async function previewView(db: DbOrTx, preview: Preview, withLogs: boolean): Promise<PreviewView> {
+  const view = await toView(db, preview);
+  return withLogs ? view : { ...view, logs: [] };
 }
 
 /** The latest test preview of a repository, moved one step forward if it is still starting. */
@@ -445,8 +535,17 @@ export type Entry = { state: "open"; url: string } | { state: "starting" } | { s
  */
 export async function enterPreview(db: Db, deps: PreviewDeps, scope: Scope, previewId: string, now = new Date()): Promise<Entry> {
   const { preview } = await ownPreview(db, scope, previewId);
-  // A test preview is the CTO's; previews of requests get their own rule with requests.
-  if (!can(scope.role, "workspace.configure") && !can(scope.role, "deck.view")) throw new AppError("forbidden");
+  // Reviewers open any preview of their workspace; a Requester opens the previews of their own requests.
+  if (!can(scope.role, "workspace.configure") && !can(scope.role, "deck.view")) {
+    const [request] = preview.requestId
+      ? await db
+          .select({ requesterId: requests.requesterId })
+          .from(requests)
+          .where(and(eq(requests.id, preview.requestId), eq(requests.orgId, scope.orgId)))
+          .limit(1)
+      : [];
+    if (!request || request.requesterId !== scope.userId) throw new AppError("forbidden");
+  }
   if (preview.status === "starting") return { state: "starting" };
   if (preview.status !== "ready" || !preview.sandboxId) return { state: "gone" };
   await consumeRate(db, `previewEnter:${scope.userId}`, RATE_RULES.previewEnter, now);

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   index,
@@ -206,6 +207,8 @@ export const repos = pgTable(
     setupPrUrl: text("setup_pr_url"),
     facts: jsonb("facts").$type<RepoFacts>(),
     factsAt: timestamp("facts_at", { withTimezone: true }),
+    /** Globs the coding agent must never change (PROMPT_MVP §6.10). `null` means our defaults. */
+    protectedPaths: jsonb("protected_paths").$type<string[]>(),
     /** Set when the Admin disconnects it, or GitHub tells us the App lost access. */
     removedAt: timestamp("removed_at", { withTimezone: true }),
     createdAt: createdAt(),
@@ -304,6 +307,8 @@ export const workflowJobs = pgTable(
       .notNull()
       .references(() => repos.id, { onDelete: "cascade" }),
     kind: text("kind").notNull(),
+    /** The request this run works for, when it is a build. */
+    requestId: uuid("request_id").references((): AnyPgColumn => requests.id, { onDelete: "cascade" }),
     /** Random; appears in the run's title on GitHub so its webhook finds the job. */
     ref: text("ref").notNull(),
     status: text("status").notNull().default("running"),
@@ -379,8 +384,9 @@ export const previews = pgTable(
     repoId: uuid("repo_id")
       .notNull()
       .references(() => repos.id, { onDelete: "cascade" }),
-    /** "test": the CTO's "Test preview" on the default branch. Requests add their own kind later. */
+    /** "test": the CTO's "Test preview" on the default branch. "request": the branch of one request. */
     kind: text("kind").notNull().default("test"),
+    requestId: uuid("request_id").references((): AnyPgColumn => requests.id, { onDelete: "cascade" }),
     ref: text("ref").notNull(),
     status: text("status").notNull().default("starting"),
     phase: text("phase").notNull().default("sandbox"),
@@ -396,7 +402,11 @@ export const previews = pgTable(
     stoppedAt: timestamp("stopped_at", { withTimezone: true }),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   },
-  (t) => [index("previews_repo_idx").on(t.repoId, t.createdAt), index("previews_org_status_idx").on(t.orgId, t.status)],
+  (t) => [
+    index("previews_repo_idx").on(t.repoId, t.createdAt),
+    index("previews_org_status_idx").on(t.orgId, t.status),
+    index("previews_request_idx").on(t.requestId),
+  ],
 );
 
 /** The end of each phase's output, with the CTO's test values masked. */
@@ -411,4 +421,78 @@ export const previewLogs = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [primaryKey({ columns: [t.previewId, t.phase] })],
+);
+
+/**
+ * A request: what a Requester asked for, its confirmed sheet, and where its
+ * work stands. `status` only ever changes through the state machine in
+ * src/features/requests/machine.ts.
+ */
+export const requests = pgTable(
+  "requests",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    repoId: uuid("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    /** Counted per workspace: "request #12". */
+    number: integer("number").notNull(),
+    requesterId: uuid("requester_id").references(() => users.id, { onDelete: "set null" }),
+    /** The Requester's own words. Untrusted text, like everything typed by a person. */
+    text: text("text").notNull(),
+    status: text("status").notNull().default("draft"),
+    /** Validated with specSchema before it is stored. */
+    spec: jsonb("spec").$type<Record<string, unknown>>(),
+    specSource: text("spec_source"),
+    questions: jsonb("questions").$type<string[]>().notNull().default([]),
+    answers: jsonb("answers").$type<{ question: string; answer: string }[]>().notNull().default([]),
+    branch: text("branch"),
+    pullNumber: integer("pull_number"),
+    pullUrl: text("pull_url"),
+    /** The commit the agent last pushed, read from GitHub. */
+    headSha: text("head_sha"),
+    /** The agent's own account of its work, cleaned. Shown to people, never used as instructions. */
+    report: jsonb("report").$type<Record<string, unknown>>(),
+    /** How many times a change was asked after the first build. */
+    round: integer("round").notNull().default(0),
+    failure: text("failure"),
+    /** Short facts about the failure (protected files touched, for instance). */
+    failureDetail: jsonb("failure_detail").$type<string[]>(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    readyAt: timestamp("ready_at", { withTimezone: true }),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("requests_org_number_uq").on(t.orgId, t.number),
+    index("requests_org_status_idx").on(t.orgId, t.status),
+    index("requests_repo_idx").on(t.repoId),
+    index("requests_requester_idx").on(t.requesterId),
+  ],
+);
+
+/** What a person asked the agent to change after seeing its work. */
+export const requestFeedback = pgTable(
+  "request_feedback",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
+    /** "requester" or "validator". */
+    kind: text("kind").notNull(),
+    text: text("text").notNull(),
+    round: integer("round").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("request_feedback_request_idx").on(t.requestId, t.createdAt)],
 );

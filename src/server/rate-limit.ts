@@ -19,6 +19,11 @@ export const RATE_RULES = {
   /** Per workspace: each analysis is a run of the AI agent. */
   previewAnalyze: { limit: 10, windowSeconds: 3_600 },
   previewEnter: { limit: 120, windowSeconds: 3_600 },
+  /** Requests a person may create, and AI calls made for them (each sheet written or rewritten). */
+  requestCreate: { limit: 20, windowSeconds: 3_600 },
+  aiCall: { limit: 40, windowSeconds: 3_600 },
+  /** Agent runs a workspace may start: first builds, changes and retries together. */
+  requestBuild: { limit: 30, windowSeconds: 3_600 },
 } as const satisfies Record<string, RateRule>;
 
 export function windowStart(now: Date, windowSeconds: number): Date {

@@ -129,6 +129,25 @@ export function sandboxConfig(): SandboxConfig | null {
   };
 }
 
+export type AiConfig = { apiKey: string; model: string; baseUrl: string | null };
+
+/**
+ * The AI inside our application (request sheets, card summaries): Anthropic's
+ * API with OUR key. This has nothing to do with the Claude subscription of a
+ * Requester, which never reaches this application.
+ */
+export function aiConfig(): AiConfig | null {
+  const apiKey = read("ANTHROPIC_API_KEY");
+  if (!apiKey) return null;
+  return {
+    apiKey,
+    // A fast, inexpensive model (PROMPT_MVP §5); change it without a deployment of code.
+    model: read("ANTHROPIC_MODEL") ?? "claude-haiku-5-5",
+    // Tests point this at a stand-in. Ignored on a hosted deployment.
+    baseUrl: isHosted() ? null : read("ANTHROPIC_BASE_URL"),
+  };
+}
+
 export type SetupStatus = {
   auth: boolean;
   database: boolean;
@@ -136,6 +155,7 @@ export type SetupStatus = {
   secret: boolean;
   github: boolean;
   sandbox: boolean;
+  ai: boolean;
 };
 
 export function setupStatus(): SetupStatus {
@@ -146,6 +166,7 @@ export function setupStatus(): SetupStatus {
     secret: appSecret() !== null,
     github: githubApp() !== null,
     sandbox: sandboxConfig() !== null,
+    ai: aiConfig() !== null,
   };
 }
 

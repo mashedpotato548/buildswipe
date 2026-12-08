@@ -192,3 +192,48 @@ Pour reprendre après une interruption : lire `CLAUDE.md`, puis la dernière ent
 - La sandbox de remplacement démarre avec un environnement vide : pour `npm ci` derrière le proxy des sessions, passer les **noms** des variables de proxy par `LOCAL_SANDBOX_PASS_ENV`.
 - En bash, `set -e` est ignoré dans un bloc suivi de `||` : utiliser un sous-shell puis tester `$?`.
 - Les valeurs passées par `env:` à une étape GitHub sont affichées avant d'être masquées : masquer le jeton dans une première étape qui le lit dans le fichier d'événement.
+
+## Session 5 — 8 décembre 2026 (étape 5)
+
+### État
+
+- **Étape 4, version en ligne contrôlée** (8 décembre, 10 h 16 UTC, par une session auxiliaire, sur `https://buildswipe.vercel.app`) : `/setup` répond et montre la ligne « Preview sandboxes (E2B) » ; `/api/runs/context` et `/api/runs/result` répondent « non autorisé » (401) sans jeton de tâche ; une valeur en forme de jeton Claude est refusée (422) ; les routes d'aperçu répondent « non configuré » (503) tant que les clés manquent ; la page d'ouverture d'un aperçu répond avec `noindex` ; `/sample` fonctionne.
+- **Étape 5 : construite et testée ici, de la demande jusqu'à la carte en attente du CTO, avec les services de remplacement (GitHub, sandbox, API Anthropic). Rien n'a tourné sur les vrais services.**
+
+### Ce qui existe
+
+- **Écran « Requests »** (`/w/<espace>/requests`) : la liste des demandes (les siennes pour un Requester, toutes pour un Validator ou un Admin) et le bouton « New request ».
+- **Nouvelle demande** (`/w/<espace>/requests/new`) : un texte libre et le choix du dépôt ; si le dépôt n'est pas prêt (workflows absents, Claude pas connecté), l'écran dit quoi faire.
+- **La fiche** : écrite par l'API Anthropic avec notre clé (titre, objectif, critères d'acceptation, hors périmètre, au plus 3 questions). Le Requester répond aux questions, corrige, puis « Confirm and build ». Sans clé ou si l'IA est en panne : la même fiche, à remplir à la main.
+- **Suivi** (une page par demande, rafraîchie toutes les 5 secondes) : Building → Preview → Ready, lien vers l'exécution GitHub pour les rôles techniques, et en cas d'échec une phrase qui dit pourquoi (22 causes) avec « Try again ».
+- **L'agent de code** : workflow version 3 en deux tâches (décisions 70 à 74). Branche `buildswipe/req-<n>-<titre>`, pull request **en brouillon** au gabarit fixe, ouverte par notre serveur.
+- **Aperçu par demande**, démarré tout seul ; « Open preview », « Restart preview ».
+- **« Request a change »** (même branche, même pull request, nouvel aperçu) et **« Send to the CTO »** (la demande passe à « en attente du Validator » et les Validators reçoivent une notification).
+- Base : tables `requests` et `request_feedback`, plus une colonne de lien dans `previews` et `workflow_jobs` et les chemins protégés dans `repos` (migration `0003_requests`). Deux nouvelles routes pour les écrans (`/api/w/<espace>/requests` et `…/requests/<id>`), trois pour les workflows (`/api/runs/publish`, `/pushed`, `/tick`).
+
+### Vérifié ici
+
+- `npm run check` vert : typage, lint, **326 tests unitaires**, **198 tests de bout en bout** (téléphone + ordinateur ; 4 ignorés comme avant).
+- Dans un vrai navigateur, téléphone et ordinateur : demande → fiche de l'IA → confirmation → agent → branche et pull request en brouillon → aperçu ouvert à travers la porte → demande de changement → envoi au CTO → vue de l'Admin ; questions de l'IA ; refus d'un chemin protégé puis « Try again » ; dépôt sans aperçu ; IA en panne et fiche à la main ; Claude non connecté.
+- Sécurité : le jeton de tâche ne donne **aucun** jeton GitHub et ne peut pas faire avancer la branche d'une demande vers un commit non contrôlé ; les chemins protégés sont refusés d'après ce que GitHub montre, pas d'après ce que l'exécution annonce ; seule la dernière exécution d'une demande compte ; une autre entreprise reçoit « introuvable » partout ; un Requester ne voit pas les demandes d'un collègue ; un jeton en forme de clé Claude est refusé dans chaque champ et chaque route ; les limites par heure s'appliquent.
+- Captures d'écran regardées : fiche, « prêt », échec (téléphone) ; vue Admin (ordinateur).
+
+### À vérifier avec les vrais comptes (rien de ceci n'a tourné en vrai)
+
+1. **Une vraie exécution du workflow `build`** : l'écriture de `--allowedTools` dans `claude_args`, le passage du fichier de différences d'une tâche à l'autre, la poussée sur la branche d'attente avec le jeton de la tâche (`contents: write` au niveau de la tâche), la durée réelle.
+2. **Que la CI du client se lance** quand notre GitHub App déplace la branche et ouvre la pull request (décision 72), et que la comparaison GitHub accepte des noms de branche avec des barres obliques.
+3. **Le vrai appel à l'API Anthropic** (réponse au schéma avec le modèle par défaut) et la qualité des fiches.
+4. Les points des sessions 3 et 4 restent ouverts (GitHub App réelle, E2B réel).
+
+### Prochaine étape
+
+Étape 6 : la QA filmée (agent QA, vidéos par critère, lecteur), le stockage des vidéos, les images jointes aux demandes.
+
+### Pièges rencontrés
+
+- **Faille trouvée et corrigée avant tout envoi** : dans la première version, la tâche de publication recevait de notre serveur un jeton d'écriture. Or le jeton de tâche est lisible par la tâche de l'agent (il figure dans les données de l'exécution) : un agent détourné aurait pu le rejouer et obtenir ce jeton. La publication a été refaite (décision 71) : plus aucun jeton ne sort de notre serveur.
+- Les faits d'un dépôt (workflows présents, version) n'étaient relus que sur la page du dépôt : après la fusion de la pull request de mise en place, « New request » croyait le dépôt pas prêt. Ils sont maintenant relus quand ils manquent.
+- Avec Cache Components, une page « introuvable » découverte après le début de l'envoi répond 200 : les tests vérifient l'élément `not-found`, pas le code.
+- `npm run typecheck` (et non `tsc` seul) est nécessaire après l'ajout d'une route : les types `PageProps<…>` sont générés.
+- Les tests qui partagent le dépôt Git local de la sandbox de remplacement doivent repartir d'une branche propre (`commitLocalBranch(…, restart)`).
+

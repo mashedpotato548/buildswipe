@@ -40,12 +40,18 @@ export type JobView = {
 };
 
 export const CONFIG_JOB = MODE.previewConfig;
+export const BUILD_JOB = MODE.build;
 export const JOB_TIMEOUT_MS = 20 * 60_000;
 const RUN_TOKEN_SECONDS = 30 * 60;
+/** A build: 30 minutes of agent, the publication, then up to 25 minutes as the preview's clock. */
+export const BUILD_TIMEOUT_MS = 80 * 60_000;
+const BUILD_TOKEN_SECONDS = 80 * 60;
+
+const timeoutOf = (job: Pick<WorkflowJob, "kind">) => (job.kind === BUILD_JOB ? BUILD_TIMEOUT_MS : JOB_TIMEOUT_MS);
 
 const isTransient = (error: unknown) => error instanceof GitHubError || (error instanceof Error && error.name === "TimeoutError");
 
-function view(job: WorkflowJob): JobView {
+export function jobView(job: WorkflowJob): JobView {
   return {
     id: job.id,
     status: job.status === "done" ? "done" : job.status === "failed" ? "failed" : "running",
@@ -55,7 +61,7 @@ function view(job: WorkflowJob): JobView {
   };
 }
 
-async function finish(db: DbOrTx, job: WorkflowJob, outcome: { status: "done" } | { status: "failed"; failure: JobFailure }, now: Date): Promise<WorkflowJob> {
+export async function finishJob(db: DbOrTx, job: WorkflowJob, outcome: { status: "done" } | { status: "failed"; failure: JobFailure }, now: Date): Promise<WorkflowJob> {
   const [updated] = await db
     .update(workflowJobs)
     .set({ status: outcome.status, failure: outcome.status === "failed" ? outcome.failure : null, finishedAt: now })
@@ -95,34 +101,70 @@ export async function startConfigJob(
   if (running?.status === "running" && now.getTime() - running.createdAt.getTime() < JOB_TIMEOUT_MS) throw new AppError("conflict");
   await consumeRate(db, `previewAnalyze:${scope.orgId}`, RATE_RULES.previewAnalyze, now);
 
-  const [org] = await db.select({ mode: orgs.credentialMode }).from(orgs).where(eq(orgs.id, scope.orgId)).limit(1);
-  const mode = org?.mode ?? "subscription";
-  const [link] = await db
-    .select()
-    .from(claudeLinks)
-    .where(and(eq(claudeLinks.repoId, repo.id), eq(claudeLinks.userId, scope.userId), eq(claudeLinks.orgId, scope.orgId)))
-    .limit(1);
-  const claudeReady = mode === "api_key" || link?.status === "ok";
-
   // What the agent may read: the configuration to correct and the masked end of the failed logs.
   const context: Record<string, unknown> = { previous: null, lastTest: null };
   if (options.fix) {
     context.previous = readStoredConfig(await configRow(db, repo));
     context.lastTest = await lastTestLogs(db, repo);
   }
-
-  const [job] = await db
-    .insert(workflowJobs)
-    .values({ orgId: scope.orgId, repoId: repo.id, kind: CONFIG_JOB, ref: randomId(), context, requestedBy: scope.userId, createdAt: now })
-    .returning();
-  if (!job) throw new AppError("notFound");
   await recordAudit(db, {
     orgId: scope.orgId,
     actorId: scope.userId,
     action: "preview.analyzed",
     detail: { repo: `${repo.owner}/${repo.name}`, fix: options.fix },
   });
-  if (!claudeReady) return view(await finish(db, job, { status: "failed", failure: "claudeMissing" }, now));
+  return jobView(await startJob(db, github, { repo, kind: CONFIG_JOB, context, requestedBy: scope.userId, claudeUserId: scope.userId }, now));
+}
+
+/**
+ * Creates a job and starts its workflow run in the repository's GitHub
+ * Actions, on the Claude secret of `claudeUserId` (the Admin for the preview
+ * configuration, the Requester for a build). A job that could not start is
+ * returned already failed, with the reason.
+ */
+export async function startJob(
+  db: Db,
+  github: GitHub | null,
+  input: {
+    repo: Repo;
+    kind: typeof CONFIG_JOB | typeof BUILD_JOB;
+    context: Record<string, unknown>;
+    requestedBy: string | null;
+    claudeUserId: string | null;
+    requestId?: string;
+    /** Runs with the same group wait for each other on GitHub. */
+    group?: string;
+  },
+  now = new Date(),
+): Promise<WorkflowJob> {
+  const { repo } = input;
+  const [org] = await db.select({ mode: orgs.credentialMode }).from(orgs).where(eq(orgs.id, repo.orgId)).limit(1);
+  const mode = org?.mode ?? "subscription";
+  const [link] = input.claudeUserId
+    ? await db
+        .select()
+        .from(claudeLinks)
+        .where(and(eq(claudeLinks.repoId, repo.id), eq(claudeLinks.userId, input.claudeUserId), eq(claudeLinks.orgId, repo.orgId)))
+        .limit(1)
+    : [];
+  const claudeReady = mode === "api_key" || link?.status === "ok";
+
+  const [job] = await db
+    .insert(workflowJobs)
+    .values({
+      orgId: repo.orgId,
+      repoId: repo.id,
+      kind: input.kind,
+      requestId: input.requestId ?? null,
+      ref: randomId(),
+      context: input.context,
+      requestedBy: input.requestedBy,
+      createdAt: now,
+    })
+    .returning();
+  if (!job) throw new AppError("notFound");
+  if (!claudeReady) return finishJob(db, job, { status: "failed", failure: "claudeMissing" }, now);
+  if (!github) return finishJob(db, job, { status: "failed", failure: "notStarted" }, now);
 
   let started: { runId: number | null; runUrl: string | null } | null = null;
   let failure: JobFailure = "workflowMissing";
@@ -130,11 +172,12 @@ export async function startConfigJob(
     const token = await github.installationToken(repo.installationId, repo.githubRepoId, { actions: "write" });
     if (token) {
       started = await github.dispatchWorkflow(token, repo, BUILD_WORKFLOW_FILE, repo.defaultBranch, {
-        mode: CONFIG_JOB,
+        mode: input.kind,
         ref: job.ref,
         credential_mode: mode,
         claude_secret: mode === "subscription" ? (link?.secretName ?? "") : "",
-        run_token: signToken("workflow-run", { job: job.id }, RUN_TOKEN_SECONDS, now.getTime()),
+        run_token: signToken("workflow-run", { job: job.id }, input.kind === BUILD_JOB ? BUILD_TOKEN_SECONDS : RUN_TOKEN_SECONDS, now.getTime()),
+        ...(input.group ? { group: input.group } : {}),
       });
     } else {
       failure = "notStarted";
@@ -143,13 +186,13 @@ export async function startConfigJob(
     if (!isTransient(error)) throw error;
     failure = "notStarted";
   }
-  if (!started) return view(await finish(db, job, { status: "failed", failure }, now));
+  if (!started) return finishJob(db, job, { status: "failed", failure }, now);
   const [withRun] = await db
     .update(workflowJobs)
     .set({ runId: started.runId, runUrl: started.runUrl })
     .where(eq(workflowJobs.id, job.id))
     .returning();
-  return view(withRun ?? job);
+  return withRun ?? job;
 }
 
 /** Reads the verdict from GitHub (never from a webhook's text) and settles the job. */
@@ -161,27 +204,32 @@ async function settleFromRun(db: DbOrTx, github: GitHub, job: WorkflowJob, runId
   const run = await github.getRun(token, repo, runId);
   if (!run || run.status !== "completed") return job;
   const outcome = interpretJobRun(run.conclusion, await github.listRunJobs(token, repo, runId));
-  // A green run that sent nothing is still a failure: the result is the configuration, not the colour.
-  return finish(db, job, { status: "failed", failure: outcome.status === "ok" ? "noAnswer" : outcome.failure }, now);
+  if (outcome.status === "failed") return finishJob(db, job, { status: "failed", failure: outcome.failure }, now);
+  // A build that ran to its end is done: its result is the branch, which the request already knows about.
+  if (job.kind === BUILD_JOB) return finishJob(db, job, { status: "done" }, now);
+  // A green configuration run that sent nothing is still a failure: the result is the configuration, not the colour.
+  return finishJob(db, job, { status: "failed", failure: "noAnswer" }, now);
+}
+
+/** Settles a job whose webhook never came: asks GitHub after a while, gives up after the time limit. */
+export async function settleStaleJob(db: DbOrTx, github: GitHub | null, job: WorkflowJob, now = new Date()): Promise<WorkflowJob> {
+  if (job.status !== "running") return job;
+  const waited = now.getTime() - job.createdAt.getTime();
+  if (waited > timeoutOf(job)) return finishJob(db, job, { status: "failed", failure: job.runId ? "timedOut" : "notStarted" }, now);
+  if (github && job.runId && waited > 20_000) {
+    try {
+      return await settleFromRun(db, github, job, job.runId, now);
+    } catch (error) {
+      if (!isTransient(error)) throw error;
+    }
+  }
+  return job;
 }
 
 /** The latest configuration job of a repository. Settles one whose webhook never came. */
 export async function latestConfigJob(db: DbOrTx, github: GitHub | null, repo: Repo, now = new Date()): Promise<JobView | null> {
-  let job = await latest(db, repo);
-  if (!job) return null;
-  if (job.status === "running") {
-    const waited = now.getTime() - job.createdAt.getTime();
-    if (waited > JOB_TIMEOUT_MS) {
-      job = await finish(db, job, { status: "failed", failure: job.runId ? "timedOut" : "notStarted" }, now);
-    } else if (github && job.runId && waited > 20_000) {
-      try {
-        job = await settleFromRun(db, github, job, job.runId, now);
-      } catch (error) {
-        if (!isTransient(error)) throw error;
-      }
-    }
-  }
-  return view(job);
+  const job = await latest(db, repo);
+  return job ? jobView(await settleStaleJob(db, github, job, now)) : null;
 }
 
 /** A finished workflow run reported by GitHub: finds the job by the reference in the run's title, in that repository only. */
@@ -190,7 +238,7 @@ export async function settleJobFromWebhook(
   github: GitHub,
   event: { githubRepoId: number; runId: number; ref: string },
   now = new Date(),
-): Promise<boolean> {
+): Promise<WorkflowJob | null> {
   const [match] = await db
     .select({ job: workflowJobs })
     .from(workflowJobs)
@@ -204,9 +252,8 @@ export async function settleJobFromWebhook(
       ),
     )
     .limit(1);
-  if (!match) return false;
-  await settleFromRun(db, github, match.job, event.runId, now);
-  return true;
+  if (!match) return null;
+  return settleFromRun(db, github, match.job, event.runId, now);
 }
 
 // ---- What the workflow itself may do, with its run token ---------------------
@@ -217,7 +264,7 @@ export function readRunToken(token: string | null, now = Date.now()): string | n
   return typeof data?.job === "string" ? data.job : null;
 }
 
-async function runningJob(db: DbOrTx, jobId: string): Promise<{ job: WorkflowJob; repo: Repo }> {
+export async function runningJob(db: DbOrTx, jobId: string): Promise<{ job: WorkflowJob; repo: Repo }> {
   const [row] = await db
     .select({ job: workflowJobs, repo: repos })
     .from(workflowJobs)
@@ -240,11 +287,11 @@ export async function submitRunResult(db: Db, jobId: string, result: unknown, no
   if (job.kind !== CONFIG_JOB) throw new AppError("notFound");
   const parsed = parsePreviewConfig(result);
   if (!parsed.ok) {
-    await finish(db, job, { status: "failed", failure: "badAnswer" }, now);
+    await finishJob(db, job, { status: "failed", failure: "badAnswer" }, now);
     return { accepted: false };
   }
   await db.transaction(async (tx) => {
-    const settled = await finish(tx, job, { status: "done" }, now);
+    const settled = await finishJob(tx, job, { status: "done" }, now);
     if (settled.status === "done" && settled.finishedAt?.getTime() === now.getTime()) {
       await storeConfig(tx, repo, parsed.config, { source: "agent", userId: job.requestedBy, jobId: job.id }, now);
     }

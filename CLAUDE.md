@@ -58,7 +58,10 @@ instance) · Postgres on Neon through `pg` · Drizzle ORM 0.45 · zod ·
 fetch client (no Octokit) · `e2b` 2.67 behind `src/server/sandbox` · Vitest 5 · Playwright 1.63 (pinned to the browser
 installed in the cloud sessions).
 
-Not yet wired (later steps): Vercel Blob, Anthropic API, Resend.
+Anthropic API through `@anthropic-ai/sdk` 1.18 (our own key; model id in
+`ANTHROPIC_MODEL`, default `claude-haiku-5-5`).
+
+Not yet wired (later steps): Vercel Blob, Resend.
 
 The founder does every manual task (accounts, keys, GitHub clicks) at the END
 of development: build each step against the stand-ins in `tests/support`,
@@ -92,6 +95,8 @@ src/features/repos/      repositories list and connection checklist
 src/features/claude/     the "Connect Claude" guide
 src/features/preview/     preview: configuration format, phases, the scripts
                          run inside a sandbox, the gate, the setup screen
+src/features/requests/   pure: state machine, sheet, branch names, protected
+                         paths, pull request body, AI prompt; the request screens
 src/features/setup/      key generator, GitHub App creation
 src/features/shell/      app bar, page frame, pending badge
 src/i18n/                every user-facing string (English; FR/AR later)
@@ -104,16 +109,19 @@ src/server/              server only
   secrets.ts             APP_SECRET → one derived key per purpose; signed tokens
   github/                GitHub client, webhook signature, manifest conversion
   sandbox/               SandboxProvider: E2B, and a local stand-in (tests)
+  ai/                    spec writer (Anthropic API, our key)
   crypto.ts              seal/unseal (AES-256-GCM, bound to a context)
   run-http.ts            runRoute(): callbacks from our workflow runs
   services/              orgs, members, invitations, push, notify, audit,
                          repos, github-connect, github-webhooks, claude-links,
-                         preview-config, previews, workflow-jobs
+                         preview-config, previews, workflow-jobs, requests,
+                         request-deps (the real services a request needs)
   db/                    Drizzle schema and client
 drizzle/                 versioned SQL migrations
 public/sw.js             service worker (push only)
 tests/unit, tests/e2e    tests
 tests/support/           test database, stand-in GitHub (fake-github.mjs),
+                         stand-in Anthropic API (fake-anthropic.mjs),
                          stand-in sandbox helpers, fixtures/tiny-app
 tests/sandbox/           slow run of demo-repo in the stand-in sandbox
 e2b/template.mjs         the E2B template (Node, Python, PHP, Postgres, Redis)
@@ -182,6 +190,24 @@ docs/                    brief, decisions, journal, accounts, later ideas
 - The configuration agent only gets `Read,Glob,Grep`; its answer is parsed by
   `parsePreviewConfig` before anything is stored. Workflow callbacks go
   through `runRoute` (run token: one job, 30 minutes).
+
+## Request rules — enforced by tests
+
+- A request changes status only through `next()` in
+  `src/features/requests/machine.ts`, written with a compare-and-set on the
+  current status. Nothing but a Validator's decision leads to `merged`.
+- No GitHub token is ever given to a workflow run. The run token is readable
+  by the coding agent's job: a route behind `runRoute` must never return a
+  credential nor trust what the run says about the code.
+- The coding agent's job has no write access. The publish job pushes to a
+  holding branch (`buildswipe/staged/…`) with its own job token; only
+  `markPushed` moves the request branch, after reading the commit on GitHub
+  (compare with the default branch, protected paths, fast-forward only).
+- The pull request is opened by our server, as a draft, with the fixed
+  template; title and commit message come from the confirmed sheet.
+- The agent runs on the Requester's Claude secret, whoever presses the button.
+- AI prompts keep instructions (constants) apart from data (`<data>` block,
+  `<` escaped). Without the AI, the sheet is written by hand: never block.
 
 ## Design rules (brief §5.2) — enforced by tests
 

@@ -65,6 +65,7 @@ export class FakeGitHub {
       admins: new Set(admins ?? [owner]),
       readers: new Set(readers),
       branches: new Map([["main", { sha: sha(`${owner}/${name}`), files: new Map() }]]),
+      commits: new Map([[sha(`${owner}/${name}`), { parent: null, files: new Map() }]]),
       pulls: [],
       // Names of Actions secrets, and which of them hold a credential Claude accepts.
       secrets: new Set(secrets.map((secret) => (typeof secret === "string" ? secret : secret.name))),
@@ -81,6 +82,15 @@ export class FakeGitHub {
     return repo;
   }
 
+  /**
+   * The pull requests of a repository, as plain data.
+   * @param {string} fullName
+   * @returns {Array<{ number: number, head: string, base: string, title: string, body: string, draft: boolean, state: string, merged: boolean, htmlUrl: string }>}
+   */
+  pulls(fullName) {
+    return this.repo(fullName).pulls.map((pull) => ({ ...pull }));
+  }
+
   /** A person with access to the repository merges an open pull request. */
   mergePull(fullName, number) {
     const repo = this.repo(fullName);
@@ -89,7 +99,7 @@ export class FakeGitHub {
     const head = repo.branches.get(pull.head);
     const base = repo.branches.get(pull.base);
     for (const [path, file] of head.files) base.files.set(path, file);
-    base.sha = sha(`${base.sha}:${head.sha}`);
+    base.sha = this.#commit(repo, base.sha, base.files, `merge:${head.sha}`);
     pull.state = "closed";
     pull.merged = true;
     return { repositoryId: repo.id, number };
@@ -103,12 +113,54 @@ export class FakeGitHub {
     else repo.badSecrets.add(name);
   }
 
+  /**
+   * `git push --force` by a job of our workflow, with the job's own GitHub
+   * Actions token (`permissions: contents: write`): it can write any branch
+   * that is not protected, GitHub refuses a change to a workflow file, and no
+   * workflow starts because of it. `files`: path -> text, or null to delete.
+   * `from`: the branch the job had checked out.
+   */
+  actionsPush(fullName, branchName, files, from) {
+    const repo = this.repo(fullName);
+    if (Object.keys(files).some((path) => path.startsWith(".github/workflows/"))) {
+      throw new Error("fake GitHub: push refused (the Actions token cannot change workflow files)");
+    }
+    if (repo.protectedBranch && branchName === repo.defaultBranch) throw new Error("fake GitHub: push refused (protected branch)");
+    const base = repo.branches.get(from ?? repo.defaultBranch);
+    if (!base) throw new Error(`fake GitHub: no branch ${from}`);
+    const branch = { sha: base.sha, files: new Map(base.files) };
+    for (const [path, text] of Object.entries(files)) {
+      if (text === null) branch.files.delete(path);
+      else branch.files.set(path, { text, sha: sha(text) });
+    }
+    branch.sha = this.#commit(repo, base.sha, branch.files, JSON.stringify(files));
+    repo.branches.set(branchName, branch);
+    return { sha: branch.sha };
+  }
+
+  /** Records a commit, so that branches can be compared and moved like on GitHub. */
+  #commit(repo, parent, files, salt) {
+    const commit = sha(`${parent}:${salt}:${repo.commits.size}`);
+    repo.commits.set(commit, { parent, files: new Map(files) });
+    return commit;
+  }
+
+  #isAncestor(repo, ancestor, commit) {
+    for (let at = commit; at; at = repo.commits.get(at)?.parent ?? null) if (at === ancestor) return true;
+    return false;
+  }
+
   uninstall(installationId) {
     this.installations.delete(installationId);
   }
 
-  /** Lets the queued run play out, as GitHub Actions would with our workflow file. */
-  finishRun(runId, { agentOk = true, exchangeOk = true } = {}) {
+  /**
+   * Lets the queued run play out, as GitHub Actions would with our workflow file.
+   * `failAt`: the name of the step of a build that fails.
+   * @param {number} runId
+   * @param {{ agentOk?: boolean, exchangeOk?: boolean, failAt?: string | null }} [options]
+   */
+  finishRun(runId, { agentOk = true, exchangeOk = true, failAt = null } = {}) {
     const run = this.runs.get(runId);
     if (!run) throw new Error("fake GitHub: no such run");
     const repo = [...this.repos.values()].find((candidate) => candidate.id === run.repositoryId);
@@ -139,10 +191,42 @@ export class FakeGitHub {
         step("Analyse the repository", agentOk && !repo.badSecrets.has(name)) &&
         step("Send the configuration to BuildSwipe", exchangeOk);
     }
+    let jobs = null;
+    if (mode === "build") {
+      // The stand-in does not run the agent or call BuildSwipe: the test plays the two jobs itself
+      // (task, check, push, "pushed", ticks) with run.inputs.run_token, then says here how the run ended.
+      const name = credentialMode === "api_key" ? "ANTHROPIC_API_KEY" : secret;
+      const at = (stepName) => stepName !== failAt;
+      const built =
+        step("Hide the run token", true) &&
+        step("Check the secret name", credentialMode === "api_key" || /^CLAUDE_TOKEN_/.test(secret)) &&
+        step("Check the secret exists", repo.secrets.has(name)) &&
+        step("Fetch the task from BuildSwipe", exchangeOk && at("Fetch the task from BuildSwipe")) &&
+        step("Run actions/checkout@v6", true) &&
+        step("Give the task to the agent", true) &&
+        step("Write the code", agentOk && !repo.badSecrets.has(name) && at("Write the code")) &&
+        step("Collect the changes", at("Collect the changes"));
+      const buildSteps = steps.splice(0);
+      const published =
+        built &&
+        step("Hide the run token", true) &&
+        step("Fetch the task from BuildSwipe", true) &&
+        step("Apply the changes", at("Apply the changes")) &&
+        step("Check the changes with BuildSwipe", at("Check the changes with BuildSwipe")) &&
+        step("Push the branch", at("Push the branch")) &&
+        step("Tell BuildSwipe", at("Tell BuildSwipe")) &&
+        step("Wait for the preview", true);
+      ok = built && published;
+      const conclusion = (passed) => (passed ? "success" : "failure");
+      jobs = [
+        { id: id(), name: "Coding agent", status: "completed", conclusion: conclusion(built), steps: buildSteps },
+        { id: id(), name: "Publish the branch", status: "completed", conclusion: built ? conclusion(published) : "skipped", steps },
+      ];
+    }
     run.status = "completed";
     run.conclusion = ok ? "success" : "failure";
     const jobName = mode === "preview-config" ? "Preview configuration" : "Claude connection test";
-    run.jobs = [{ id: id(), name: jobName, status: "completed", conclusion: run.conclusion, steps }];
+    run.jobs = jobs ?? [{ id: id(), name: jobName, status: "completed", conclusion: run.conclusion, steps }];
     return {
       action: "completed",
       workflow_run: {
@@ -353,7 +437,7 @@ export class FakeGitHub {
         if (existing && existing.sha !== body.sha) return json(409, { message: "sha does not match" });
         const text = Buffer.from(body.content ?? "", "base64").toString("utf8");
         branch.files.set(path, { text, sha: sha(text) });
-        branch.sha = sha(`${branch.sha}:${path}:${text}`);
+        branch.sha = this.#commit(repo, branch.sha, branch.files, `${path}:${text}`);
         return json(existing ? 200 : 201, { content: { path, sha: sha(text) } });
       }
     }
@@ -362,10 +446,50 @@ export class FakeGitHub {
       if (!allows("contents", "write")) return denied();
       const name = String(body.ref ?? "").replace(/^refs\/heads\//, "");
       if (repo.branches.has(name)) return json(422, { message: "Reference already exists" });
-      const from = [...repo.branches.values()].find((branch) => branch.sha === body.sha);
+      const from = repo.commits.get(body.sha);
       if (!from) return json(422, { message: "Object does not exist" });
-      repo.branches.set(name, { sha: from.sha, files: new Map(from.files) });
-      return json(201, { ref: body.ref, object: { sha: from.sha } });
+      repo.branches.set(name, { sha: body.sha, files: new Map(from.files) });
+      return json(201, { ref: body.ref, object: { sha: body.sha } });
+    }
+
+    if ((match = /^git\/refs\/heads\/(.+)$/.exec(rest)) && (method === "PATCH" || method === "DELETE")) {
+      if (!allows("contents", "write")) return denied();
+      const name = decodeURIComponent(match[1]);
+      const branch = repo.branches.get(name);
+      if (!branch) return json(422, { message: "Reference does not exist" });
+      if (method === "DELETE") {
+        if (name === repo.defaultBranch) return json(422, { message: "Cannot delete the default branch" });
+        repo.branches.delete(name);
+        return json(204, null);
+      }
+      const to = repo.commits.get(body.sha);
+      if (!to) return json(422, { message: "Object does not exist" });
+      if (body.force !== true && !this.#isAncestor(repo, branch.sha, body.sha)) return json(422, { message: "Update is not a fast forward" });
+      repo.branches.set(name, { sha: body.sha, files: new Map(to.files) });
+      return json(200, { ref: `refs/heads/${name}`, object: { sha: body.sha } });
+    }
+
+    if (method === "GET" && (match = /^compare\/(.+)\.\.\.(.+)$/.exec(rest))) {
+      if (!allows("contents", "read")) return denied();
+      const base = repo.branches.get(decodeURIComponent(match[1]));
+      const head = repo.branches.get(decodeURIComponent(match[2]));
+      if (!base || !head) return json(404, { message: "Not Found" });
+      // What `head` changed since it left `base`: compared with their common ancestor, as a pull request is.
+      let mergeBase = head.sha;
+      while (mergeBase && !this.#isAncestor(repo, mergeBase, base.sha)) mergeBase = repo.commits.get(mergeBase)?.parent ?? null;
+      const before = repo.commits.get(mergeBase)?.files ?? new Map();
+      const files = [];
+      for (const [path, file] of head.files) {
+        const old = before.get(path);
+        if (!old) files.push({ filename: path, status: "added" });
+        else if (old.sha !== file.sha) files.push({ filename: path, status: "modified" });
+      }
+      for (const path of before.keys()) if (!head.files.has(path)) files.push({ filename: path, status: "removed" });
+      let ahead = 0;
+      for (let at = head.sha; at && at !== mergeBase; at = repo.commits.get(at)?.parent ?? null) ahead += 1;
+      let behind = 0;
+      for (let at = base.sha; at && at !== mergeBase; at = repo.commits.get(at)?.parent ?? null) behind += 1;
+      return json(200, { status: ahead && behind ? "diverged" : ahead ? "ahead" : behind ? "behind" : "identical", ahead_by: ahead, behind_by: behind, total_commits: ahead, files: files.slice(0, 300) });
     }
 
     if (rest === "pulls") {
@@ -393,6 +517,7 @@ export class FakeGitHub {
           base: body.base,
           title: body.title,
           body: body.body,
+          draft: body.draft === true,
           state: "open",
           merged: false,
           htmlUrl: `${this.webUrl ?? "https://github.test"}/${repo.owner}/${repo.name}/pull/${number}`,
@@ -400,6 +525,15 @@ export class FakeGitHub {
         repo.pulls.push(pull);
         return json(201, { number, html_url: pull.htmlUrl });
       }
+    }
+
+    if (method === "PATCH" && (match = /^pulls\/(\d+)$/.exec(rest))) {
+      if (!allows("pull_requests", "write")) return denied();
+      const pull = repo.pulls.find((candidate) => candidate.number === Number(match[1]));
+      if (!pull) return json(404, { message: "Not Found" });
+      if (typeof body.body === "string") pull.body = body.body;
+      if (typeof body.title === "string") pull.title = body.title;
+      return json(200, { number: pull.number, html_url: pull.htmlUrl });
     }
 
     if (method === "POST" && (match = /^actions\/workflows\/([^/]+)\/dispatches$/.exec(rest))) {

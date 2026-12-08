@@ -168,7 +168,7 @@ L'écran **Connect Claude** de BuildSwipe vous guide pas à pas (installer Claud
 3. Dans le tableau de bord d'E2B, ouvrez la page des clés (**API Keys**) et créez une clé.
 4. Je vous ouvrirai alors un **formulaire sécurisé** pour me la confier le temps de fabriquer le « gabarit » (l'image qui contient Node, Python, PHP, PostgreSQL, Redis et Git). Ne la collez jamais dans notre discussion.
 5. Posez la même clé dans Vercel sous le nom `E2B_API_KEY`, puis redéployez (section 6).
-6. Dans BuildSwipe, sur la page du dépôt de démonstration : **Propose setup** (les fichiers de workflow passent en version 2), fusionnez la pull request sur GitHub, puis **Set up preview** → **Analyse the repository** → relisez → **Test preview**.
+6. Dans BuildSwipe, sur la page du dépôt de démonstration : **Propose setup** (mise à jour des fichiers de workflow), fusionnez la pull request sur GitHub, puis **Set up preview** → **Analyse the repository** → relisez → **Test preview**.
 
 Les libellés d'E2B ne sont pas vérifiés : leur site n'est pas lisible depuis mes sessions.
 
@@ -176,6 +176,13 @@ Les libellés d'E2B ne sont pas vérifiés : leur site n'est pas lisible depuis 
 
 1. Ouvrez <https://platform.claude.com> et créez un compte (distinct de votre abonnement Claude).
 2. Dans **Billing**, achetez **5 $** de crédit.
+3. Ouvrez la page des clés (**API keys**) et créez une clé. Copiez-la.
+4. Dans Vercel, ajoutez-la sous le nom `ANTHROPIC_API_KEY` (comme les autres clés, section 6), puis redéployez.
+5. Ouvrez `https://buildswipe.vercel.app/setup` : la ligne « Request sheets written by AI (Anthropic API) » doit passer à « Ready ».
+6. Dans BuildSwipe, sur la page du dépôt de démonstration : **Propose setup** (les fichiers de workflow passent en version 3), puis fusionnez la pull request sur GitHub.
+7. Ouvrez **Requests** → **New request**, décrivez une petite fonctionnalité, relisez la fiche, puis **Confirm and build**.
+
+Cette clé sert à **notre** application (rédiger les fiches). Elle n'a rien à voir avec votre abonnement Claude, qui reste dans GitHub. Sans cette clé, tout fonctionne quand même : la fiche se remplit à la main. Les libellés de la console Anthropic ne sont pas vérifiés depuis mes sessions.
 
 ## 13. Resend — facultatif
 

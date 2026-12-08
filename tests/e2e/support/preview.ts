@@ -11,8 +11,7 @@ export function addSandboxRepo(fullName: string): void {
 }
 
 /** The Admin saves the name of their Claude secret and the connection test comes back green. */
-export async function connectClaude(request: APIRequestContext, who: Person, slug: string, repoId: string, fullName: string): Promise<void> {
-  const secretName = "CLAUDE_TOKEN_ADMIN";
+export async function connectClaude(request: APIRequestContext, who: Person, slug: string, repoId: string, fullName: string, secretName = "CLAUDE_TOKEN_ADMIN"): Promise<void> {
   await github("setSecret", fullName, secretName);
   const headers = cookieHeader(who);
   expect((await request.put(`/api/w/${slug}/repos/${repoId}/claude`, { data: { secretName }, headers })).status()).toBe(200);

@@ -65,8 +65,8 @@ describe("workflow files", () => {
       on: { workflow_dispatch: { inputs: Record<string, unknown> } };
       jobs: Record<string, { "timeout-minutes": number; steps: Array<{ name?: string; uses?: string; with?: Record<string, string> }> }>;
     };
-    // The inputs carry a mode, a reference, the NAME of a secret and the token of that one run. Nothing else.
-    expect(Object.keys(workflow.on.workflow_dispatch.inputs).sort()).toEqual(["claude_secret", "credential_mode", "mode", "ref", "run_token"]);
+    // The inputs carry a mode, a reference, a queue name, the NAME of a secret and the token of that one run. Nothing else.
+    expect(Object.keys(workflow.on.workflow_dispatch.inputs).sort()).toEqual(["claude_secret", "credential_mode", "group", "mode", "ref", "run_token"]);
     const job = workflow.jobs["claude-test"]!;
     expect(job["timeout-minutes"]).toBeLessThanOrEqual(5);
     const claude = job.steps.find((step) => step.uses?.startsWith("anthropics/claude-code-action@"))!;

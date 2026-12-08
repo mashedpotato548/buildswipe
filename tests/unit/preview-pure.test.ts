@@ -317,7 +317,7 @@ describe("the configuration job of the build workflow", () => {
 
   it("only reads: the repository, and nothing else", () => {
     expect(workflow.permissions).toEqual({ contents: "read" });
-    expect(workflow.on.workflow_dispatch.inputs.mode.options).toEqual([MODE.test, MODE.previewConfig]);
+    expect(workflow.on.workflow_dispatch.inputs.mode.options).toEqual([MODE.test, MODE.previewConfig, MODE.build]);
     expect(job.if).toBe("inputs.mode == 'preview-config'");
     expect(job["timeout-minutes"]).toBeLessThanOrEqual(15);
     const claude = step(STEP.analyse);

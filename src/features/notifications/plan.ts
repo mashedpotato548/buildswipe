@@ -4,8 +4,8 @@
  */
 
 export type NotificationEvent =
-  | { kind: "card.new"; cardId: string; title: string }
-  | { kind: "request.ready"; requestId: string; title: string }
+  | { kind: "card.new"; cardId: string; title: string; round?: number }
+  | { kind: "request.ready"; requestId: string; title: string; round?: number }
   | { kind: "request.qaFailed"; requestId: string; title: string }
   | { kind: "request.merged"; requestId: string; title: string }
   | { kind: "request.rejected"; requestId: string; title: string }
@@ -55,7 +55,8 @@ export function planNotification(
         url: grouped ? `${base}/deck` : `${base}/deck?card=${encodeURIComponent(event.cardId)}`,
         // One tag for the deck: the grouped notification replaces the single ones.
         tag: `deck:${context.orgSlug ?? ""}`,
-        dedupeKey: `card.new:${event.cardId}`,
+        // A request that comes back after a change is announced again, once per round.
+        dedupeKey: `card.new:${event.cardId}${event.round ? `:${event.round}` : ""}`,
       };
     }
     case "request.ready":
@@ -67,7 +68,7 @@ export function planNotification(
         body: event.title,
         url: `${base}/requests/${encodeURIComponent(event.requestId)}`,
         tag: `request:${event.requestId}`,
-        dedupeKey: `${event.kind}:${event.requestId}`,
+        dedupeKey: `${event.kind}:${event.requestId}${"round" in event && event.round ? `:${event.round}` : ""}`,
       };
     case "test":
       return {

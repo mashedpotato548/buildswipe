@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -30,6 +30,32 @@ export function addLocalRepo(root: string, fullName: string, fixtureDir = path.j
   git("init", "-q", "-b", "main");
   git("add", "-A");
   git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "Initial commit");
+}
+
+/** What the publishing job's `git push` leaves in the repository: a commit on `branch` with these files. */
+export function commitLocalBranch(root: string, fullName: string, branch: string, files: Record<string, string>, restart = false): void {
+  const target = path.join(root, "repos", fullName);
+  const git = (...args: string[]) => execFileSync("git", ["-C", target, "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+  let exists = true;
+  try {
+    git("rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
+  } catch {
+    exists = false;
+  }
+  // A separate worktree: the files of the default branch never move while a sandbox clones them.
+  const tree = mkdtempSync(path.join(os.tmpdir(), "bs-push-"));
+  try {
+    // `restart`: the job started again from the default branch (a first build, or a test that reuses a name).
+    git("worktree", "add", "-q", "--force", ...(exists && !restart ? [tree, branch] : ["-B", branch, tree, "main"]));
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(tree, file)), { recursive: true });
+      writeFileSync(path.join(tree, file), text);
+    }
+    execFileSync("git", ["-C", tree, "add", "-A"], { stdio: "ignore" });
+    execFileSync("git", ["-C", tree, "-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "Agent work"], { stdio: "ignore" });
+  } finally {
+    git("worktree", "remove", "--force", tree);
+  }
 }
 
 export function freePort(): Promise<number> {

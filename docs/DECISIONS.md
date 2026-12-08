@@ -96,10 +96,30 @@ Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits ti
 | 59 | **La « porte » de l'aperçu** : dans la sandbox, un petit relais est le seul port ouvert vers l'extérieur. On n'entre qu'avec un lien fabriqué par notre serveur pour un membre de l'espace (valable 60 secondes, signé avec une clé propre à cet aperçu) ; le relais pose alors un cookie de 12 heures. Toute réponse porte « ne pas indexer ». Le port de l'application elle-même est fermé à l'extérieur ; **si cette fermeture échoue, l'aperçu échoue** plutôt que de rester ouvert. | Brief §6.6 et §7 : adresse difficile à deviner **et** protégée, réservée aux membres, jamais indexée. |
 | 60 | Dans la sandbox, les commandes du dépôt tournent sous un **utilisateur sans privilèges** ; le jeton GitHub qui récupère le code (lecture seule, un seul dépôt, une heure) n'existe que dans l'environnement de cette seule commande et n'est jamais écrit sur disque. La sandbox ne reçoit aucune adresse ni clé de nos systèmes. | Brief §7 : la sandbox reçoit le code et sa configuration d'aperçu, rien d'autre. |
 | 61 | **Journaux** : la fin de chaque étape (16 000 caractères) est gardée en base, après remplacement par `•••` de chaque valeur de test, de chaque secret fabriqué et de tout ce qui ressemble à une clé Claude. « Ask the agent to fix » envoie ces journaux masqués à l'agent, comme données. | Brief §6.3 et §7 : aucun secret dans les journaux. |
-| 62 | **Limites** : 3 sandboxes actives par entreprise ; 20 démarrages par heure et par entreprise ; 10 analyses par heure ; 120 ouvertures d'aperçu par heure et par personne. | Brief §7. Offre gratuite d'E2B. |
+| 62 | **Limites** : 3 sandboxes actives par entreprise (6 depuis l'étape 5, décision 77) ; 20 démarrages par heure et par entreprise ; 10 analyses par heure ; 120 ouvertures d'aperçu par heure et par personne. | Brief §7. Offre gratuite d'E2B. |
 | 63 | Dans la liste de contrôle du dépôt, l'aperçu est un **conseil**, jamais un blocage. Un dépôt jugé « non adapté » par l'agent l'affiche avec sa raison ; le CTO peut passer outre. | Brief §6.3 : les demandes restent possibles sans aperçu ni QA. |
 | 64 | **Gabarit E2B** décrit dans `e2b/template.mjs` : Ubuntu 24.04, Node 20/22/24, Python 3, PHP + Composer, PostgreSQL, Redis, Git. PostgreSQL et Redis démarrent dans la sandbox, à la demande, sur l'adresse locale uniquement. | Brief §6.3. À construire une fois avec la clé E2B (`COMPTES.md` §11). |
 | 65 | **Pas de bascule vers Daytona.** Rien de bloquant lu dans le kit E2B (pause, reprise et durée de vie couvrent le besoin ; l'offre gratuite limite une sandbox à 1 heure d'affilée, ce que la pause contourne). Mais **rien n'a tourné sur le vrai E2B** : voir le journal. | Brief §4 : comparer et proposer **avant** de changer ; pas de raison à ce jour. |
+
+## 1 sexies. Choix techniques de l'étape 5
+
+| # | Choix | Pourquoi |
+|---|---|---|
+| 66 | **Une seule machine à états** (`src/features/requests/machine.ts`) dit quel état peut suivre quel autre. Chaque changement en base est une mise à jour conditionnelle sur l'état courant. | Brief §6.8. Un webhook reçu deux fois, un écran et un workflow qui arrivent en même temps ne peuvent pas appliquer deux fois la même étape. Aucun chemin ne mène à « merged » sans la décision d'un Validator (un test parcourt toutes les combinaisons). |
+| 67 | **La fiche est écrite par l'API Anthropic avec notre clé**, modèle par défaut `claude-haiku-5-5` (variable `ANTHROPIC_MODEL`), par le kit officiel `@anthropic-ai/sdk`, avec une réponse contrainte par un schéma. Nos consignes sont une constante ; ce que la personne a tapé voyage à part, dans un bloc `<data>` qu'elle ne peut pas refermer. | Brief §5 (modèle rapide et économique, identifiant en variable) et §7 (séparer consignes et données). |
+| 68 | **Sans IA, la demande continue** : clé absente, service en panne, refus, réponse illisible ou quota dépassé → le Requester remplit la fiche à la main, pré-remplie avec ses propres mots. | Une demande n'est jamais bloquée par l'IA. |
+| 69 | Fiche : titre, objectif, 1 à 8 critères d'acceptation, 0 à 6 « hors périmètre », au plus 3 questions. Seules les réponses à des questions réellement posées sont gardées. Après confirmation, la fiche ne change plus. | Brief §6.4. L'agent travaille sur ce que le Requester a confirmé. |
+| 70 | **Fichiers de workflow version 3 : l'agent de code tourne en deux tâches.** La première lance Claude Code avec une liste stricte d'outils (lecture, édition, gestionnaires de paquets et tests ; ni `git push`, ni `curl`, ni web), 150 tours au plus, 30 minutes au plus, et **aucun droit d'écriture** sur le dépôt. Son travail sort sous forme d'un fichier de différences. La seconde, sur une machine neuve que l'agent n'a jamais touchée, applique ce fichier. | Brief §6.5. Les règles de permission de Claude Code ne sont pas une frontière de sécurité (sa documentation le dit) : la frontière, c'est que la machine de l'agent n'a aucun jeton qui écrit. |
+| 71 | **Aucun jeton d'écriture ne sort de notre serveur.** La seconde tâche pousse le commit sur une branche d'attente (`buildswipe/staged/req-…`) avec le jeton GitHub Actions de sa propre tâche (seul droit d'écriture du fichier ; GitHub lui interdit de modifier un workflow). Notre serveur lit alors ce commit **sur GitHub**, compare avec la branche par défaut, refuse les chemins protégés, puis déplace lui-même la branche `buildswipe/req-…` et supprime la branche d'attente. | Le jeton de tâche est lisible par l'agent (il est dans les données de l'exécution) : s'il donnait droit à un jeton d'écriture, un agent détourné pourrait pousser sur la branche principale. Ici, celui qui détient le jeton de tâche n'obtient rien : ni jeton, ni confiance. Un test le vérifie. |
+| 72 | **La CI du client tourne sur la branche de l'agent sans réglage chez le client** : c'est notre GitHub App qui déplace la branche et ouvre la pull request, et GitHub lance les workflows pour les événements d'une App (pas pour ceux du jeton par défaut). | Brief §6.5 (« trouve la méthode documentée »). Aucune étape à ajouter à l'assistant d'installation. À vérifier avec le vrai GitHub. |
+| 73 | **Chemins protégés** vérifiés deux fois par notre serveur : sur la liste annoncée avant la poussée (échec rapide), puis sur ce que GitHub montre réellement. Par défaut : `.github/**`, fichiers `.env`, migrations, dossiers `auth`, `payment(s)`, `billing`. Toujours protégés quoi qu'il arrive : nos fichiers de workflow, `.git`, `.buildswipe`. Un nom de fichier illisible est refusé. Plus de 200 fichiers : refusé. | Brief §6.5 et §6.10. La règle ne dépend pas de l'obéissance de l'agent. Le réglage par dépôt arrive à l'étape 8. |
+| 74 | **La pull request est ouverte par notre serveur, en brouillon**, avec le gabarit fixe *Summary (non-technical) / Technical details / How to test / Watch out for*. Titre et message de commit viennent de la fiche confirmée ; le compte rendu de l'agent est un texte nettoyé, placé sous nos titres. | Brief §6.5. L'agent ne choisit ni le titre, ni la branche, ni la cible. |
+| 75 | Le secret Claude utilisé est **toujours celui du Requester**, même quand un Admin appuie sur le bouton. | Brief §5.1 et §6.5. |
+| 76 | **« Request a change »** relance le même workflow sur la même branche ; les mots de la personne sont une donnée de plus dans le fichier de tâche. Même pull request, nouvel aperçu, nouvelle notification. | Brief §4 point 7 et §6.5. |
+| 77 | **Aperçu par demande** : démarré par notre serveur dès que la branche est en place ; pendant le démarrage, c'est la tâche du workflow qui « bat la mesure » (un appel toutes les 10 secondes). Plafond porté à **6 sandboxes actives par entreprise** ; quand il est atteint, l'aperçu prêt le moins récemment visité laisse sa place (« Restart preview » le relance). | Brief §4 (aucun processus long chez nous) et §6.6. |
+| 78 | **Qui voit quoi** : un Requester voit et pilote ses demandes ; Validators et Admins voient toutes les demandes, le détail technique et les journaux d'aperçu ; un Admin peut agir sur toute demande. Tout le reste répond « introuvable ». | Brief §3 et §7. |
+| 79 | **Limites** : 20 demandes par heure et par personne ; 40 appels à l'IA par heure et par personne (au-delà : fiche à la main) ; 30 lancements d'agent par heure et par entreprise. | Brief §7. |
+| 80 | **Reportés** : les images jointes à une demande (étape 6, avec le stockage des vidéos) ; les états « Testing » et la QA filmée (étape 6) ; le réglage des chemins protégés par dépôt (étape 8). | Le stockage de fichiers n'est pas encore branché. |
 
 ## 2. Faits vérifiés pour les étapes suivantes
 
@@ -142,6 +162,24 @@ Relu sur `code.claude.com/docs` le 7 décembre 2026 (action `anthropics/claude-c
 - `claude setup-token` : jeton d'un an, offres payantes uniquement. **Le préfixe du jeton n'est pas indiqué** : notre garde-fou reste volontairement large (`sk-ant-…`).
 - Installation de Claude Code : `curl -fsSL https://claude.ai/install.sh | bash` (macOS, Linux) ; `irm https://claude.ai/install.ps1 | iex` (Windows).
 
+### GitHub Actions et API Git **[lu]** (`docs.github.com`, 8 décembre 2026)
+
+- « events triggered by the `GITHUB_TOKEN` will not create a new workflow run », sauf `workflow_dispatch` et `repository_dispatch`. Pour que les workflows tournent : jeton d'installation d'une GitHub App ou jeton personnel.
+- La clé `permissions` se règle par tâche (`jobs.<id>.permissions`) et peut ajouter des droits ; tout ce qui n'est pas cité passe à « aucun ». `workflows` ne fait pas partie des permissions du `GITHUB_TOKEN`.
+- Références : `POST /git/refs` (créer), `PATCH /git/refs/{ref}` avec `force: false` = avance rapide uniquement, `DELETE /git/refs/{ref}`.
+- Comparaison `GET /compare/{base}...{head}` : au plus 300 fichiers listés ; champs `ahead_by`, `behind_by`, `files[].filename`, `previous_filename`.
+- Exemples officiels : `actions/upload-artifact@v4`, `actions/download-artifact@v5`.
+
+### Claude Code : permissions et action **[lu]** (`code.claude.com`, dépôt `anthropics/claude-code-action`, 8 décembre 2026)
+
+- Règles `Bash(commande:*)` : le joker ne vaut qu'en fin de règle ; une commande composée est découpée et chaque partie doit être permise. La documentation précise que ces règles ne sont pas une frontière de sécurité.
+- `Edit(/chemin/**)` : motif ancré au dossier de travail. Modes : `default`, `acceptEdits`, `plan`, `dontAsk`, `bypassPermissions`, `auto`.
+- Action : « For a strict list of what Claude may run, use `--permission-mode acceptEdits` or `default` » ; l'action n'ouvre pas de pull request d'elle-même ; `show_full_output` est désactivé par défaut.
+
+### API Anthropic **[lu]** (kit officiel `@anthropic-ai/sdk` 1.18, 8 décembre 2026)
+
+- `client.messages.parse` avec `output_config.format` (schéma) : le schéma ne garantit ni longueurs ni nombres d'éléments, que notre code revérifie. Un refus se lit dans `stop_reason`.
+
 ### E2B **[code]** — site de documentation non lisible depuis les sessions ; faits lus dans le kit officiel `e2b` 2.67.1 (8 décembre 2026)
 
 - Création : `Sandbox.create(gabarit, options)` ; cycle de vie `onTimeout: "pause"` avec reprise automatique à la première visite ; `connect()` réveille une sandbox en pause ; le délai ne se rallonge que si le nouveau est plus long ; `Sandbox.kill(id)`.
@@ -182,11 +220,11 @@ Relu dans le dépôt de l'action `anthropics/claude-code-action` (8 décembre 20
 | Service | Données | Lieu | Vérification |
 |---|---|---|---|
 | Vercel | Application, journaux | Fonctions : Francfort (`fra1`) ; réseau mondial | [lu] + constaté en ligne |
-| Neon | Base : espaces, membres (nom, e-mail), rôles, invitations, appareils abonnés aux notifications, journal d'audit, dépôts connectés (nom, identifiants GitHub), **nom** du secret Claude de chaque personne, configuration d'aperçu de chaque dépôt, **valeurs de test chiffrées**, fin des journaux du dernier aperçu (secrets masqués) | Francfort (`aws-eu-central-1`), à choisir à la création | [lu] |
+| Neon | Base : espaces, membres (nom, e-mail), rôles, invitations, appareils abonnés aux notifications, journal d'audit, dépôts connectés (nom, identifiants GitHub), **nom** du secret Claude de chaque personne, configuration d'aperçu de chaque dépôt, **valeurs de test chiffrées**, fin des journaux du dernier aperçu (secrets masqués), **texte des demandes, fiches, réponses aux questions, demandes de changement, compte rendu de l'agent** | Francfort (`aws-eu-central-1`), à choisir à la création | [lu] |
 | Clerk | Comptes : e-mail, nom, mot de passe ou connexion sociale | **États-Unis, pas d'option Europe** | [lu] |
 | Services de notification (Google, Apple, Mozilla, Microsoft) | Titre, texte et lien de chaque notification, chiffrés de bout en bout jusqu'à l'appareil | Mondial, selon le navigateur de chaque utilisateur | [code] |
 | GitHub | Code, exécutions, secrets (dont le jeton Claude de chaque Requester, que nous ne voyons jamais) | États-Unis | [lu] |
-| Anthropic (API) | Texte des demandes et des diffs envoyés à l'IA | Routage mondial, pas d'option Europe | [lu] |
+| Anthropic (API, notre clé) | Texte de la demande, fiche en cours, réponses aux questions, nom du dépôt. Pas de code à ce stade. | Routage mondial, pas d'option Europe | [lu] |
 | E2B | Code du dépôt, valeurs de test et base de test, le temps de l'aperçu (détruit après 7 jours au plus) | États-Unis par défaut ; Europe (Belgique) sur l'offre Pro, via le support | [résumé], non vérifié |
 | Vercel Blob | Vidéos de QA | À vérifier à l'étape 6 | non vérifié |
 | Resend (option) | E-mails envoyés | Envoi possible depuis l'Irlande ; données de compte aux États-Unis | [résumé] |
@@ -200,10 +238,10 @@ La liste demandée à GitHub est dans `src/features/github/manifest.ts` ; un tes
 | Permission | Niveau | Pourquoi | Utilisée par |
 |---|---|---|---|
 | `metadata` | read | Obligatoire pour toute GitHub App : nom du dépôt, branche par défaut, public ou privé. | Toutes les opérations |
-| `contents` | write | Lire l'état de la branche par défaut et nos fichiers de workflow ; créer la branche de mise en place ; plus tard créer la branche de chaque demande et **fusionner quand le Validator le décide** (GitHub exige cette permission pour fusionner). | Liste de contrôle (lecture) ; « Propose setup » (écriture) ; étapes 5 et 7 |
-| `pull_requests` | write | Ouvrir la pull request de mise en place, puis celle de chaque demande ; lire leur état ; les fermer lors d'un refus. | « Propose setup » ; étapes 5 et 7 |
+| `contents` | write | Lire l'état de la branche par défaut et nos fichiers de workflow ; créer la branche de mise en place ; pour chaque demande, comparer le commit de l'agent, placer la branche `buildswipe/req-…` dessus et supprimer la branche d'attente ; plus tard **fusionner quand le Validator le décide** (GitHub exige cette permission pour fusionner). | Liste de contrôle (lecture) ; « Propose setup » (écriture) ; publication d'une demande (écriture, jeton qui reste sur notre serveur) ; étape 7 |
+| `pull_requests` | write | Ouvrir la pull request de mise en place, puis celle de chaque demande (en brouillon) et mettre à jour sa description ; lire leur état ; les fermer lors d'un refus. | « Propose setup » ; publication d'une demande ; étape 7 |
 | `actions` | write | Lancer nos deux workflows et lire comment une exécution s'est terminée. | « Run a test » ; étapes 5 et 6 |
-| `workflows` | write | Ajouter ou mettre à jour nos deux fichiers sous `.github/workflows/` dans la pull request de mise en place : GitHub refuse toute modification de workflow sans elle. | « Propose setup » uniquement. Le jeton qui poussera le code de l'agent ne l'aura **pas**. |
+| `workflows` | write | Ajouter ou mettre à jour nos deux fichiers sous `.github/workflows/` dans la pull request de mise en place : GitHub refuse toute modification de workflow sans elle. | « Propose setup » uniquement. Le jeton qui place la branche d'une demande ne l'a **pas**. |
 | `checks` | read | Lire le résultat de la CI du client pour l'afficher sur la carte. | Étape 7 |
 | `statuses` | read | Même but, pour les CI qui publient des « statuts » plutôt que des « checks ». | Étape 7 |
 

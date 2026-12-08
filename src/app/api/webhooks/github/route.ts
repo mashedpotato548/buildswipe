@@ -3,6 +3,7 @@ import { githubApp } from "@/server/env";
 import { createGitHub } from "@/server/github/client";
 import { isValidSignature } from "@/server/github/signature";
 import { handleDelivery } from "@/server/services/github-webhooks";
+import { requestDeps } from "@/server/services/request-deps";
 
 /**
  * GitHub's webhooks. Not a browser route: there is no session and no origin
@@ -32,7 +33,7 @@ export async function POST(request: Request): Promise<Response> {
     return answer(400, "invalid");
   }
   try {
-    return answer(200, await handleDelivery(getDb(), createGitHub(config), { id, event, payload }));
+    return answer(200, await handleDelivery(getDb(), createGitHub(config), { id, event, payload }, new Date(), requestDeps()));
   } catch (error) {
     // No detail in the answer; GitHub will redeliver.
     console.error("[github] webhook failed:", error instanceof Error ? `${error.name}: ${error.message}` : "unknown");

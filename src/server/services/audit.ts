@@ -18,7 +18,13 @@ export type AuditAction =
   | "preview.valueSet"
   | "preview.valueRemoved"
   | "preview.started"
-  | "preview.stopped";
+  | "preview.stopped"
+  | "request.created"
+  | "request.confirmed"
+  | "request.changeAsked"
+  | "request.retried"
+  | "request.sent"
+  | "request.pullOpened";
 
 /** Appends one line to the workspace's audit log. Rows are never updated or deleted by the app. */
 export async function recordAudit(

@@ -9,6 +9,7 @@ const PORT = 3210;
 const BARE_PORT = 3211;
 const DB_PORT = 54329;
 const GITHUB_PORT = 54330;
+const AI_PORT = 54331;
 
 /**
  * Signs the test sessions (tests/e2e/support/session.ts). Random per run
@@ -63,6 +64,9 @@ const appEnv = {
   GITHUB_WEBHOOK_SECRET: process.env.GITHUB_WEBHOOK_SECRET,
   ...githubIdentity,
   ...githubLocation,
+  // The request-sheet writer talks to a stand-in for Anthropic's API (tests/support/fake-anthropic.mjs).
+  ANTHROPIC_API_KEY: "e2e-stand-in-key",
+  ANTHROPIC_BASE_URL: `http://127.0.0.1:${AI_PORT}`,
   SANDBOX_PROVIDER: "local",
   LOCAL_SANDBOX_DIR: process.env.E2E_SANDBOX_DIR,
 };
@@ -99,6 +103,13 @@ export default defineConfig({
       command: "node tests/e2e/support/github-server.mjs",
       url: `${process.env.E2E_GITHUB_URL}/__health`,
       env: { E2E_GITHUB_PORT: String(GITHUB_PORT), E2E_GITHUB_PUBLIC_KEY: githubKeys.publicKey, ...githubIdentity },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "node tests/support/fake-anthropic.mjs",
+      url: `http://127.0.0.1:${AI_PORT}/health`,
+      env: { FAKE_ANTHROPIC_PORT: String(AI_PORT) },
       reuseExistingServer: false,
       timeout: 60_000,
     },

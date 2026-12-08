@@ -232,6 +232,45 @@ export function createGitHub(config: GitHubAppConfig, fetchImpl: typeof fetch = 
       return status === 422 ? "exists" : "created";
     },
 
+    /** Moves a branch forward to a commit. `false` when that would not be a fast-forward: nothing is overwritten. */
+    async advanceBranch(token: string, repo: RepoRef, branch: string, sha: string): Promise<boolean> {
+      const { status } = await call("move branch", "PATCH", api(`${repoPath(repo)}/git/refs/heads/${branch.split("/").map(encodeURIComponent).join("/")}`), {
+        token,
+        body: { sha, force: false },
+        allow: [409, 422],
+      });
+      return status === 200;
+    },
+
+    async deleteBranch(token: string, repo: RepoRef, branch: string): Promise<void> {
+      await call("delete branch", "DELETE", api(`${repoPath(repo)}/git/refs/heads/${branch.split("/").map(encodeURIComponent).join("/")}`), {
+        token,
+        allow: [404, 409, 422],
+      });
+    },
+
+    /**
+     * What `head` changes compared with where it left `base` (what a pull
+     * request between the two would show). GitHub lists at most 300 files:
+     * `complete` is false at that size, and the caller must refuse.
+     */
+    async compare(token: string, repo: RepoRef, base: string, head: string): Promise<{ behindBy: number; aheadBy: number; files: string[]; complete: boolean } | null> {
+      const side = (name: string) => name.split("/").map(encodeURIComponent).join("/");
+      const { status, json } = await call("compare", "GET", api(`${repoPath(repo)}/compare/${side(base)}...${side(head)}?per_page=1`), { token, allow: [404] });
+      if (status === 404 || !isObject(json) || !Array.isArray(json.files)) return null;
+      const files: string[] = [];
+      let readable = true;
+      for (const file of json.files) {
+        const name = isObject(file) ? str(file.filename) : null;
+        if (!name) readable = false;
+        else files.push(name);
+        // A renamed file leaves its old place: both names count as changed.
+        const previous = isObject(file) ? str(file.previous_filename) : null;
+        if (previous) files.push(previous);
+      }
+      return { behindBy: num(json.behind_by) ?? 0, aheadBy: num(json.ahead_by) ?? 0, files, complete: readable && json.files.length < 300 };
+    },
+
     async putFile(
       token: string,
       repo: RepoRef,
@@ -267,7 +306,7 @@ export function createGitHub(config: GitHubAppConfig, fetchImpl: typeof fetch = 
     async createPull(
       token: string,
       repo: RepoRef,
-      pull: { title: string; head: string; base: string; body: string },
+      pull: { title: string; head: string; base: string; body: string; draft?: boolean },
     ): Promise<{ number: number; url: string }> {
       const { json } = await call("create pull request", "POST", api(`${repoPath(repo)}/pulls`), {
         token,
@@ -277,6 +316,11 @@ export function createGitHub(config: GitHubAppConfig, fetchImpl: typeof fetch = 
       const url = isObject(json) ? str(json.html_url) : null;
       if (number === null || !url) throw new GitHubError(502, "create pull request (unreadable answer)");
       return { number, url };
+    },
+
+    /** Rewrites the description of a pull request we opened. */
+    async updatePull(token: string, repo: RepoRef, number: number, change: { body: string }): Promise<void> {
+      await call("update pull request", "PATCH", api(`${repoPath(repo)}/pulls/${number}`), { token, body: change });
     },
 
     /** Starts a workflow. `null` when the workflow file is not on the default branch yet. */
