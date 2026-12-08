@@ -8,6 +8,8 @@ import { commitMessage, parseReport, pullBody, pullTitle, type AgentReport } fro
 import { answersSchema, blankSpec, cleanText, parseSpec, SPEC_LIMITS, type Answer, type Spec } from "@/features/requests/spec";
 import { ATTACHMENT_LIMITS } from "@/features/requests/attachments";
 import { fixRequest } from "@/features/qa/run";
+import { REJECT_REASONS, type RejectReason } from "@/features/deck/types";
+import type { DiffSummarizer } from "../ai/diff-summarizer";
 import type { SpecWriter } from "../ai/spec-writer";
 import { claudeLinks, orgs, repos, requestFeedback, requests, users, workflowJobs } from "../db/schema";
 import type { Db, DbOrTx } from "../db/types";
@@ -19,6 +21,7 @@ import type { StorageProvider, UploadTicket } from "../storage/types";
 import { requirePermission, type Scope } from "../tenant";
 import { attachmentLinks, attachmentsForBuild, confirmAttachment, prepareAttachment, removeAttachment, storedAttachments, type AttachmentLink } from "./attachments";
 import { recordAudit } from "./audit";
+import { refreshCard } from "./card-snapshot";
 import { notifyReviewers, notifyUser } from "./notify";
 import { advancePreview, previewPossible, previewView, requestPreview, startRequestPreview, type PreviewView } from "./previews";
 import type { PushTransport } from "./push";
@@ -43,6 +46,8 @@ export type RequestDeps = {
   /** Where QA recordings are kept. Without it, filmed QA does not run. */
   storage: StorageProvider | null;
   ai: SpecWriter | null;
+  /** Writes "What changes" on a card from the real diff. Without it, the card shows facts counted from the diff. */
+  summarizer: DiffSummarizer | null;
   push: PushTransport | null;
   appUrl: string | null;
 };
@@ -99,6 +104,11 @@ export type RequestView = RequestSummary & {
   qaRun: JobView | null;
   /** Images the Requester attached. Their links are asked for apart, when the screen shows them. */
   attachments: { id: string; name: string }[];
+  /**
+   * How the request ended. `on: "github"`: the pull request was merged or
+   * closed on GitHub itself, outside BuildSwipe. The note is a person's words.
+   */
+  decision: { kind: "merged" | "rejected"; on: "buildswipe" | "github"; by: string | null; reason: RejectReason | null; note: string | null; at: string | null } | null;
   can: {
     edit: boolean;
     /** Add or remove an image, while the sheet is not confirmed. */
@@ -114,24 +124,26 @@ export type RequestView = RequestSummary & {
     askFix: boolean;
     /** Start the tests again on the same commit, when they could not run. */
     rerunQa: boolean;
+    /** The Validator asked for changes and the agent could not be started for them at once. */
+    startChanges: boolean;
   };
   aiAvailable: boolean;
 };
 
 const isTransient = (error: unknown) => error instanceof GitHubError || (error instanceof Error && error.name === "TimeoutError");
-const stateOf = (row: RequestRow): RequestState => (isRequestState(row.status) ? row.status : "failed");
-const specOf = (row: RequestRow): Spec | null => parseSpec(row.spec);
+export const stateOf = (row: RequestRow): RequestState => (isRequestState(row.status) ? row.status : "failed");
+export const specOf = (row: RequestRow): Spec | null => parseSpec(row.spec);
 const isReviewer = (scope: Scope) => can(scope.role, "deck.view") || can(scope.role, "workspace.configure");
 /** The Requester acts on their own requests; an Admin may act on any request of the workspace. */
 const mayAct = (scope: Scope, row: RequestRow) => (row.requesterId === scope.userId ? can(scope.role, "request.create") : can(scope.role, "workspace.configure"));
 
-async function reload(db: DbOrTx, row: RequestRow): Promise<RequestRow> {
+export async function reload(db: DbOrTx, row: RequestRow): Promise<RequestRow> {
   const [fresh] = await db.select().from(requests).where(eq(requests.id, row.id)).limit(1);
   return fresh ?? row;
 }
 
 /** Applies one event of the state machine. `null` when it does not apply any more: someone else already moved the request. */
-async function move(db: DbOrTx, row: RequestRow, event: RequestEvent, patch: Partial<typeof requests.$inferInsert>, now: Date): Promise<RequestRow | null> {
+export async function move(db: DbOrTx, row: RequestRow, event: RequestEvent, patch: Partial<typeof requests.$inferInsert>, now: Date): Promise<RequestRow | null> {
   const to = next(stateOf(row), event);
   if (!to) return null;
   const [updated] = await db
@@ -159,7 +171,7 @@ async function actableRequest(db: DbOrTx, scope: Scope, requestId: string): Prom
   return row;
 }
 
-async function repoOf(db: DbOrTx, row: RequestRow): Promise<Repo | null> {
+export async function repoOf(db: DbOrTx, row: RequestRow): Promise<Repo | null> {
   const [repo] = await db
     .select()
     .from(repos)
@@ -290,7 +302,7 @@ export async function saveSpec(db: Db, deps: RequestDeps, scope: Scope, requestI
 // ---- The coding agent -----------------------------------------------------------
 
 /** Starts the agent's run for the current state of the request. A run that cannot start fails the request, with the reason. */
-async function launchBuild(db: Db, deps: RequestDeps, row: RequestRow, actorId: string | null, now: Date): Promise<RequestRow> {
+export async function launchBuild(db: Db, deps: RequestDeps, row: RequestRow, actorId: string | null, now: Date): Promise<RequestRow> {
   const spec = specOf(row);
   const repo = await repoOf(db, row);
   if (!repo || !spec || !row.branch) {
@@ -380,9 +392,11 @@ async function beginPreview(db: Db, deps: RequestDeps, row: RequestRow, actorId:
   return started.ok ? row : failed(started.reason === "limit" ? "previewLimit" : "previewFailed");
 }
 
-async function becameReady(db: Db, deps: RequestDeps, row: RequestRow, now: Date): Promise<void> {
+/** One notification per change of state (PROMPT_MVP §6.11): "QA failed" when a filmed test failed, "Ready to review" otherwise. */
+async function becameReady(db: Db, deps: RequestDeps, row: RequestRow, now: Date, qaFailed = false): Promise<void> {
   if (!row.requesterId) return;
-  await notifyUser(db, deps.push, { userId: row.requesterId, orgId: row.orgId, event: { kind: "request.ready", requestId: row.id, title: specOf(row)?.title ?? `Request #${row.number}`, round: row.round } }, now);
+  const kind = qaFailed ? "request.qaFailed" : "request.ready";
+  await notifyUser(db, deps.push, { userId: row.requesterId, orgId: row.orgId, event: { kind, requestId: row.id, title: specOf(row)?.title ?? `Request #${row.number}`, round: row.round } }, now);
 }
 
 /** Moves a request whose work happens elsewhere (GitHub Actions, a sandbox) as far as the facts allow. Safe to call at every look. */
@@ -456,7 +470,7 @@ async function qaOver(db: Db, deps: RequestDeps, row: RequestRow, now: Date): Pr
   const run = await latestQa(db, row.id);
   const score = run?.status === "done" ? qaView(run, now).score : null;
   await recordAudit(db, { orgId: row.orgId, actorId: null, action: "request.qaFinished", detail: { request: row.number, round: row.round, ...(score ? { passed: score.passed, failed: score.failed, blocked: score.blocked } : { ran: false }) } });
-  await becameReady(db, deps, moved, now);
+  await becameReady(db, deps, moved, now, (score?.failed ?? 0) > 0);
   return moved;
 }
 
@@ -472,7 +486,7 @@ export async function submitQaReport(db: Db, deps: RequestDeps, jobId: string, b
 }
 
 /** The QA run that tested the commit now on the request's branch, if any. An older run says nothing about newer code. */
-async function currentQa(db: DbOrTx, row: RequestRow): Promise<QaRun | null> {
+export async function currentQa(db: DbOrTx, row: RequestRow): Promise<QaRun | null> {
   const run = await latestQa(db, row.id);
   return run && run.round === row.round && run.headSha === row.headSha ? run : null;
 }
@@ -576,8 +590,37 @@ export async function sendToValidator(db: Db, deps: RequestDeps, scope: Scope, r
   const moved = await move(db, row, { type: "sentToValidator" }, { sentAt: now }, now);
   if (!moved) throw new AppError("conflict");
   await recordAudit(db, { orgId: scope.orgId, actorId: scope.userId, action: "request.sent", detail: { request: row.number } });
+  // The card is prepared before the Validators are told, so it is complete when they open it. Never blocks the send.
+  await prepareCard(db, deps, moved, now).catch(() => {});
   await notifyReviewers(db, deps.push, { orgId: row.orgId, event: { kind: "card.new", cardId: row.id, title: specOf(row)?.title ?? `Request #${row.number}`, round: row.round } }, now);
   return toView(db, deps, scope, moved);
+}
+
+/**
+ * The request is now for review: its pull request leaves draft (so that
+ * checks which skip drafts run, and GitHub shows it as ready), and what the
+ * card shows is read on GitHub.
+ */
+async function prepareCard(db: Db, deps: RequestDeps, row: RequestRow, now: Date): Promise<void> {
+  const repo = await repoOf(db, row);
+  if (!repo || !deps.github || !row.pullNumber) return;
+  const token = await deps.github.installationToken(repo.installationId, repo.githubRepoId, { pull_requests: "write" });
+  const pull = token ? await deps.github.getPull(token, repo, row.pullNumber) : null;
+  if (token && pull?.state === "open" && pull.draft) await deps.github.markPullReady(token, pull.nodeId);
+  await refreshCard(db, deps, row, repo, specOf(row)?.title ?? `Request #${row.number}`, now);
+}
+
+/**
+ * The Validator asked for changes and the agent could not start for them at
+ * once (too many runs this hour, for instance): the Requester starts it.
+ */
+export async function startChanges(db: Db, deps: RequestDeps, scope: Scope, requestId: string, now = new Date()): Promise<RequestView> {
+  const row = await actableRequest(db, scope, requestId);
+  if (stateOf(row) !== "changes_requested") throw new AppError("conflict");
+  await consumeRate(db, `requestBuild:${scope.orgId}`, RATE_RULES.requestBuild, now);
+  const moved = await move(db, row, { type: "changeAsked" }, { failure: null, failureDetail: null, readyAt: null }, now);
+  if (!moved) throw new AppError("conflict");
+  return toView(db, deps, scope, await launchBuild(db, deps, moved, scope.userId, now));
 }
 
 /** The Requester's preview stopped (it was replaced or expired): start it again on the same branch. */
@@ -802,6 +845,8 @@ async function toView(db: Db, deps: RequestDeps, scope: Scope, row: RequestRow):
   const [qaJob] = qaRun && reviewer ? await db.select().from(workflowJobs).where(eq(workflowJobs.id, qaRun.jobId)).limit(1) : [];
   const qaNotPassed = qaRun?.status === "done" && qaOutcomes(qaRun).some((item) => item.result !== "passed");
   const attachments = await storedAttachments(db, row);
+  const [decider] = row.decidedBy ? await db.select({ name: users.name }).from(users).where(eq(users.id, row.decidedBy)).limit(1) : [];
+  const ended = state === "merged" || state === "rejected";
   return {
     ...summary(row, scope, meta ? `${meta.owner}/${meta.name}` : "", meta?.requester ?? null),
     text: row.text,
@@ -823,6 +868,16 @@ async function toView(db: Db, deps: RequestDeps, scope: Scope, row: RequestRow):
     qa: qaRun ? qaView(qaRun) : null,
     qaRun: qaJob ? jobView(qaJob) : null,
     attachments: attachments.map((item) => ({ id: item.id, name: item.name })),
+    decision: ended
+      ? {
+          kind: state,
+          on: row.decision === "merge" || row.decision === "reject" ? "buildswipe" : "github",
+          by: decider?.name ?? null,
+          reason: (REJECT_REASONS as readonly string[]).includes(row.decisionReason ?? "") ? (row.decisionReason as RejectReason) : null,
+          note: row.decisionNote,
+          at: row.decidedAt?.toISOString() ?? null,
+        }
+      : null,
     can: {
       edit: acts && state === "spec_ready",
       attach: acts && state === "spec_ready" && deps.storage !== null,
@@ -835,6 +890,7 @@ async function toView(db: Db, deps: RequestDeps, scope: Scope, row: RequestRow):
       seeLogs: reviewer,
       askFix: acts && state === "ready_for_requester" && qaNotPassed,
       rerunQa: acts && state === "ready_for_requester" && repo !== null && qaWanted(deps, repo, row) && preview?.status === "ready" && qaRun?.status !== "done",
+      startChanges: acts && state === "changes_requested",
     },
     aiAvailable: deps.ai !== null,
   };

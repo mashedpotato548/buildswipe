@@ -12,18 +12,19 @@ import type { DeckCard, MergeBlocker, QaCriterion, QaResult } from "./types";
  * only guard.
  */
 export function mergeBlockers(
-  card: Pick<DeckCard, "checks" | "hasConflict" | "qa">,
+  card: Pick<DeckCard, "checks" | "hasConflict" | "qa"> & Pick<Partial<DeckCard>, "headMoved">,
 ): MergeBlocker[] {
   const blockers: MergeBlocker[] = [];
   if (card.checks === "failing") blockers.push({ kind: "checks_failing" });
   if (card.checks === "pending") blockers.push({ kind: "checks_pending" });
   if (card.hasConflict) blockers.push({ kind: "conflict" });
+  if (card.headMoved) blockers.push({ kind: "head_moved" });
   const failed = card.qa.filter((c) => c.result === "failed").length;
   if (failed > 0) blockers.push({ kind: "qa_failed", count: failed });
   return blockers;
 }
 
-export function canMerge(card: Pick<DeckCard, "checks" | "hasConflict" | "qa">): boolean {
+export function canMerge(card: Pick<DeckCard, "checks" | "hasConflict" | "qa"> & Pick<Partial<DeckCard>, "headMoved">): boolean {
   return mergeBlockers(card).length === 0;
 }
 

@@ -3,7 +3,7 @@ import { parse } from "yaml";
 import { interpretJobRun } from "@/features/github/run-result";
 import { MODE, renderBuildWorkflow, reportSchemaArgument, STEP, WORKFLOW_VERSION } from "@/features/github/workflows";
 import { BRANCH_GREP, BRANCH_PATTERN, branchName, isRequestBranch, slugify, stagedBranch } from "@/features/requests/branch";
-import { FINAL, isBusy, next, requesterStage, STATES, type RequestEvent, type RequestState } from "@/features/requests/machine";
+import { FINAL, isBusy, MERGING_EVENTS, next, requesterStage, STATES, type RequestEvent, type RequestState } from "@/features/requests/machine";
 import { DEFAULT_PROTECTED, effectivePatterns, isPattern, isRepoPath, protectedHits } from "@/features/requests/protected";
 import { commitMessage, parseReport, pullBody, pullTitle, REPORT_JSON_SCHEMA } from "@/features/requests/pull-body";
 import { blankSpec, cleanText, oneLine, parseSpec, readDraft, SPEC_LIMITS } from "@/features/requests/spec";
@@ -28,6 +28,7 @@ const EVENTS: RequestEvent[] = [
   { type: "retried" },
   { type: "previewRetried" },
   { type: "pullClosed" },
+  { type: "pullMerged" },
 ];
 
 describe("the life of a request (PROMPT_MVP §6.8)", () => {
@@ -53,11 +54,14 @@ describe("the life of a request (PROMPT_MVP §6.8)", () => {
     expect(next("failed", { type: "previewRetried" })).toBe("preview_starting");
   });
 
-  it("never lets anything but a Validator's decision end in a merge, and nothing leave a final state", () => {
+  it("ends in a merge only by a Validator's decision, or because a person merged on GitHub itself; nothing leaves a final state", () => {
+    expect(MERGING_EVENTS).toEqual(["merged", "pullMerged"]);
     for (const state of STATES) {
       for (const event of EVENTS) {
         const to = next(state, event);
-        if (to === "merged") expect([state, event.type]).toEqual(["awaiting_validator", "merged"]);
+        if (to === "merged") expect(MERGING_EVENTS, `${state} + ${event.type}`).toContain(event.type);
+        // Inside BuildSwipe, the only way is a decision on a card that waits for a Validator.
+        if (to === "merged" && event.type === "merged") expect(state).toBe("awaiting_validator");
         if (FINAL.includes(state)) expect(to, `${state} + ${event.type}`).toBeNull();
         if (to === "awaiting_validator") expect([state, event.type]).toEqual(["ready_for_requester", "sentToValidator"]);
       }
@@ -89,6 +93,13 @@ describe("the life of a request (PROMPT_MVP §6.8)", () => {
     expect(next("spec_ready", { type: "pullClosed" })).toBeNull();
     expect(next("awaiting_validator", { type: "pullClosed" })).toBe("rejected");
     expect(next("merged", { type: "pullClosed" })).toBeNull();
+  });
+
+  it("says merged when GitHub reports that a person merged the pull request there", () => {
+    expect(next("spec_ready", { type: "pullMerged" })).toBeNull();
+    expect(next("ready_for_requester", { type: "pullMerged" })).toBe("merged");
+    expect(next("awaiting_validator", { type: "pullMerged" })).toBe("merged");
+    expect(next("rejected", { type: "pullMerged" })).toBeNull();
   });
 });
 

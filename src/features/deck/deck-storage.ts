@@ -6,7 +6,12 @@ import { REJECT_REASONS } from "./types";
  * closed tab or a lost connection. Anything unreadable is ignored rather than
  * trusted.
  */
-const KEY = "buildswipe.deck.v1";
+export const SAMPLE_DECK_KEY = "buildswipe.deck.v1";
+
+/** One saved deck per workspace on a device: a decision taken in one never reaches another. */
+export function workspaceDeckKey(slug: string): string {
+  return `buildswipe.deck.v2.${slug}`;
+}
 
 const ACTIONS = new Set(["merge", "reject", "changes"]);
 const REASONS = new Set<string>(REJECT_REASONS);
@@ -64,25 +69,25 @@ export function parsePersistedDeck(raw: string | null): PersistedDeck | null {
   return result;
 }
 
-export function loadDeck(): PersistedDeck | null {
+export function loadDeck(key: string = SAMPLE_DECK_KEY): PersistedDeck | null {
   try {
-    return parsePersistedDeck(window.localStorage.getItem(KEY));
+    return parsePersistedDeck(window.localStorage.getItem(key));
   } catch {
     return null;
   }
 }
 
-export function saveDeck(deck: PersistedDeck): void {
+export function saveDeck(deck: PersistedDeck, key: string = SAMPLE_DECK_KEY): void {
   try {
-    window.localStorage.setItem(KEY, JSON.stringify(deck));
+    window.localStorage.setItem(key, JSON.stringify(deck));
   } catch {
     // Private mode or full storage: the deck still works for this visit.
   }
 }
 
-export function clearDeck(): void {
+export function clearDeck(key: string = SAMPLE_DECK_KEY): void {
   try {
-    window.localStorage.removeItem(KEY);
+    window.localStorage.removeItem(key);
   } catch {
     // Nothing to clear.
   }

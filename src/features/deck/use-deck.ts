@@ -12,8 +12,8 @@ import {
   toPersisted,
   type PendingDecision,
 } from "./deck-state";
-import { clearDeck, loadDeck, saveDeck } from "./deck-storage";
-import { DecisionError, sendDecision } from "./send-decision";
+import { clearDeck, loadDeck, SAMPLE_DECK_KEY, saveDeck } from "./deck-storage";
+import { DecisionError, sendSampleDecision, type DecisionSender } from "./send-decision";
 import type { DeckCard, DecisionAction, RejectReason } from "./types";
 
 function newDecisionId(): string {
@@ -21,33 +21,58 @@ function newDecisionId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+export type DeckOptions = {
+  /** Where this deck's waiting decisions are saved on the device. */
+  storageKey?: string;
+  /** How a decision reaches the server. */
+  sender?: DecisionSender;
+};
+
 /**
  * Connects the pure deck reducer to the real world: the clock (undo window,
  * "Later"), the device storage, and the network.
  */
-export function useDeck(cards: DeckCard[]) {
+export function useDeck(cards: DeckCard[], { storageKey = SAMPLE_DECK_KEY, sender = sendSampleDecision }: DeckOptions = {}) {
   // This hook only ever runs in the browser (the deck is rendered behind
   // `use(browser())`), so the saved state and the clock can be read up front.
   const [state, dispatch] = useReducer(deckReducer, cards, (initial) => {
     const fresh = initialDeckState(initial);
-    const saved = loadDeck();
+    const saved = loadDeck(storageKey);
     return saved ? deckReducer(fresh, { type: "hydrate", saved, now: Date.now() }) : fresh;
   });
   const [now, setNow] = useState(() => Date.now());
   const inFlight = useRef(new Set<string>());
   const stateRef = useRef(state);
+  const senderRef = useRef(sender);
+
+  useEffect(() => {
+    senderRef.current = sender;
+  }, [sender]);
 
   useEffect(() => {
     stateRef.current = state;
-    saveDeck(toPersisted(state));
-  }, [state]);
+    saveDeck(toPersisted(state), storageKey);
+  }, [state, storageKey]);
+
+  // The list of cards is the server's: when it changes, the deck follows.
+  const shown = useRef(cards);
+  useEffect(() => {
+    if (shown.current === cards) return;
+    shown.current = cards;
+    dispatch({ type: "syncCards", cards });
+  }, [cards]);
 
   const send = useCallback((decision: PendingDecision, keepalive = false) => {
     if (inFlight.current.has(decision.id)) return;
     inFlight.current.add(decision.id);
     dispatch({ type: "sending", ids: [decision.id] });
-    sendDecision(decision, { keepalive })
-      .then(() => dispatch({ type: "sent", id: decision.id }))
+    senderRef
+      .current(decision, { keepalive })
+      .then((reply) => {
+        if (reply.outcome === "blocked") dispatch({ type: "refused", id: decision.id, blockers: reply.blockers });
+        else if (reply.outcome === "gone") dispatch({ type: "gone", id: decision.id });
+        else dispatch({ type: "sent", id: decision.id });
+      })
       .catch((error: unknown) => {
         const cause = error instanceof DecisionError ? error.cause : "server";
         dispatch({ type: "failed", id: decision.id, cause });
@@ -110,10 +135,10 @@ export function useDeck(cards: DeckCard[]) {
   const wakeSnoozed = useCallback(() => dispatch({ type: "wakeSnoozed" }), []);
 
   const reset = useCallback(() => {
-    clearDeck();
+    clearDeck(storageKey);
     dispatch({ type: "reset" });
     setNow(Date.now());
-  }, []);
+  }, [storageKey]);
 
   return {
     now,

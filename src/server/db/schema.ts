@@ -213,6 +213,8 @@ export const repos = pgTable(
     qaEnabled: boolean("qa_enabled").notNull().default(true),
     /** What a tester needs to know to use the preview (a test account, for instance). Data for the QA agent, never instructions. */
     qaNotes: text("qa_notes"),
+    /** How a Validator's merge is done on GitHub (PROMPT_MVP §6.9): "squash", "merge" or "rebase". */
+    mergeMethod: text("merge_method").notNull().default("squash"),
     /** Set when the Admin disconnects it, or GitHub tells us the App lost access. */
     removedAt: timestamp("removed_at", { withTimezone: true }),
     createdAt: createdAt(),
@@ -471,6 +473,20 @@ export const requests = pgTable(
     readyAt: timestamp("ready_at", { withTimezone: true }),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /**
+     * What the Validators' card shows of the pull request, as last read on
+     * GitHub (files, size, checks, "What changes"). `cardAt` null: read again
+     * at the next look.
+     */
+    card: jsonb("card").$type<Record<string, unknown>>(),
+    cardAt: timestamp("card_at", { withTimezone: true }),
+    /** How the request ended: "merge", "reject", or "mergedOnGithub" / "closedOnGithub" when it happened there. */
+    decision: text("decision"),
+    /** The Validator who decided. Null when the pull request was merged or closed on GitHub itself. */
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    /** One of REJECT_REASONS, and the Validator's own words. Shown to the Requester; never instructions. */
+    decisionReason: text("decision_reason"),
+    decisionNote: text("decision_note"),
   },
   (t) => [
     uniqueIndex("requests_org_number_uq").on(t.orgId, t.number),
@@ -478,6 +494,34 @@ export const requests = pgTable(
     index("requests_repo_idx").on(t.repoId),
     index("requests_requester_idx").on(t.requesterId),
   ],
+);
+
+/**
+ * One decision of a Validator on a card (PROMPT_MVP §6.9). `id` is made by
+ * the deck on the device and sent with the decision: a decision that arrives
+ * twice (a retry, a page closed mid-flight) is carried out once, and answered
+ * the same way both times.
+ */
+export const decisions = pgTable(
+  "decisions",
+  {
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    id: text("id").notNull(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    action: text("action").notNull(),
+    round: integer("round").notNull(),
+    /** Null while the decision is being carried out; then "done", "blocked" or "gone". */
+    outcome: text("outcome"),
+    blockers: jsonb("blockers").$type<Record<string, unknown>[]>(),
+    createdAt: createdAt(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.requestId, t.id] }), index("decisions_org_idx").on(t.orgId, t.createdAt)],
 );
 
 /** What a person asked the agent to change after seeing its work. */

@@ -145,21 +145,18 @@ test.describe("workspace", () => {
     await expect(page.getByTestId("invitation")).toHaveCount(0);
   });
 
-  test("the deck's waiting count follows you across the app", async ({ page, context, request, baseURL }) => {
+  test("a new workspace's deck is empty, shows no sample cards, and never scrolls", async ({ page, context, request, baseURL }) => {
     const admin = person("admin");
     await signIn(context, admin, baseURL!);
     const slug = await createWorkspaceByApi(request, admin, "Umbrella");
 
+    // Real cards only (tests/e2e/cards.spec.ts follows them across the app); the sample deck stays on /sample.
     await page.goto(`/w/${slug}/deck`);
-    await expect(page.getByTestId("pending-count")).toHaveText("5");
-    await page.getByTestId("action-merge").click();
-    await expect(page.getByTestId("pending-count")).toHaveText("4");
-    await page.getByTestId("nav-team").click();
-    await expect(page.getByRole("heading", { level: 1, name: "Team" })).toBeVisible();
-    await expect(page.getByTestId("pending-count")).toHaveText("4");
-    // The deck screen still never scrolls, bar included.
-    await page.getByTestId("nav-deck").click();
-    await expect(page.getByTestId("deck-card").first()).toBeVisible();
+    await expect(page.getByTestId("deck-empty")).toContainText("All caught up");
+    await expect(page.getByTestId("deck-card")).toHaveCount(0);
+    await expect(page.getByTestId("pending-count")).toHaveCount(0);
+    await expect(page.getByTestId("reset-demo")).toHaveCount(0);
+    await expect(page.getByTestId("action-merge")).toBeDisabled();
     const overflows = await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight + 1);
     expect(overflows).toBe(false);
   });

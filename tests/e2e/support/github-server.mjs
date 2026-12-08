@@ -13,7 +13,7 @@ const fake = new FakeGitHub({
 });
 fake.webUrl = `http://127.0.0.1:${port}`;
 
-const CONTROL = new Set(["addAccount", "addRepo", "mergePull", "setSecret", "uninstall", "finishRun", "latestRun", "actionsPush", "pulls"]);
+const CONTROL = new Set(["addAccount", "addRepo", "mergePull", "setSecret", "uninstall", "finishRun", "latestRun", "actionsPush", "pulls", "closePull", "pullClosedPayload", "setChecks", "setPullState"]);
 
 async function control(request) {
   const { method, args = [] } = await request.json();

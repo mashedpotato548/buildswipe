@@ -6,7 +6,8 @@
 export type NotificationEvent =
   | { kind: "card.new"; cardId: string; title: string; round?: number }
   | { kind: "request.ready"; requestId: string; title: string; round?: number }
-  | { kind: "request.qaFailed"; requestId: string; title: string }
+  | { kind: "request.qaFailed"; requestId: string; title: string; round?: number }
+  | { kind: "request.changes"; requestId: string; title: string; round?: number }
   | { kind: "request.merged"; requestId: string; title: string }
   | { kind: "request.rejected"; requestId: string; title: string }
   | { kind: "test"; nonce: string };
@@ -33,6 +34,7 @@ export type Planned = PushMessage & {
 const REQUEST_TITLES = {
   "request.ready": "Ready to review",
   "request.qaFailed": "QA failed",
+  "request.changes": "Changes requested",
   "request.merged": "Merged",
   "request.rejected": "Rejected",
 } as const;
@@ -61,6 +63,7 @@ export function planNotification(
     }
     case "request.ready":
     case "request.qaFailed":
+    case "request.changes":
     case "request.merged":
     case "request.rejected":
       return {

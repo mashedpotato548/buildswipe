@@ -74,7 +74,7 @@ test.describe("isolation between companies (PROMPT_MVP §7)", () => {
     await bobPage.context().close();
   });
 
-  test("another company's test recordings and images answer as if they did not exist", async ({ request }) => {
+  test("another company's cards, test recordings and images answer as if they did not exist", async ({ request }) => {
     // With real requests, recordings and images: tests/unit/server/requests.test.ts.
     // Here: the routes themselves give an outsider what they give for a workspace that does not exist.
     const { alice, globex } = await twoCompanies(request);
@@ -86,6 +86,9 @@ test.describe("isolation between companies (PROMPT_MVP §7)", () => {
         request.post(`/api/w/${slug}/requests/${id}/attachments`, { data: { name: "a.png", contentType: "image/png", size: 10 }, ...as(alice) }),
         request.post(`/api/w/${slug}/requests/${id}/attachments/${id}`, as(alice)),
         request.delete(`/api/w/${slug}/requests/${id}/attachments/${id}`, as(alice)),
+        // The Validators' deck and its decisions (with real cards: tests/unit/server/cards.test.ts).
+        request.get(`/api/w/${slug}/cards`, as(alice)),
+        request.post(`/api/w/${slug}/cards/${id}/decision`, { data: { id: "decision-0001", action: "merge", round: 0 }, ...as(alice) }),
       ];
       for (const response of await Promise.all(attempts)) {
         expect(response.status(), response.url()).toBe(404);
@@ -115,6 +118,30 @@ test.describe("permissions are decided by the server", () => {
       });
       expect(promote.status(), role).toBe(403);
     }
+  });
+
+  test("only the people who review see the deck, and only they decide", async ({ request }) => {
+    const admin = person("admin");
+    const slug = await createWorkspaceByApi(request, admin, "Hooli");
+    const requester = person("requester");
+    await acceptByApi(request, requester, await inviteByApi(request, admin, slug, requester.email, "requester"));
+    const validator = person("validator");
+    await acceptByApi(request, validator, await inviteByApi(request, admin, slug, validator.email, "validator"));
+    const id = "00000000-0000-4000-8000-000000000000";
+    const decision = { id: "decision-0001", action: "merge", round: 0 };
+
+    // A Requester has no deck and merges nothing, whatever they send.
+    expect((await request.get(`/api/w/${slug}/cards`, as(requester))).status()).toBe(403);
+    expect((await request.post(`/api/w/${slug}/cards/${id}/decision`, { data: decision, ...as(requester) })).status()).toBe(403);
+    // The reviewers get their (empty) deck; a card that does not exist is "not found".
+    for (const reviewer of [admin, validator]) {
+      const cards = await request.get(`/api/w/${slug}/cards`, as(reviewer));
+      expect(await cards.json()).toEqual({ ok: true, cards: [] });
+      expect((await request.post(`/api/w/${slug}/cards/${id}/decision`, { data: decision, ...as(reviewer) })).status()).toBe(404);
+    }
+    // A decision must say which round of the request it is about, and nothing else.
+    expect((await request.post(`/api/w/${slug}/cards/${id}/decision`, { data: { id: "decision-0001", action: "merge" }, ...as(admin) })).status()).toBe(400);
+    expect((await request.post(`/api/w/${slug}/cards/${id}/decision`, { data: { ...decision, sha: "abc" }, ...as(admin) })).status()).toBe(400);
   });
 
   test("nothing works without signing in", async ({ request }) => {
@@ -151,6 +178,8 @@ test.describe("permissions are decided by the server", () => {
       request.post("/api/w/acme/requests/00000000-0000-4000-8000-000000000000/attachments", { data: { name: "a.png", contentType: "image/png", size: 10 } }),
       request.post("/api/w/acme/requests/00000000-0000-4000-8000-000000000000/attachments/00000000-0000-4000-8000-000000000000"),
       request.delete("/api/w/acme/requests/00000000-0000-4000-8000-000000000000/attachments/00000000-0000-4000-8000-000000000000"),
+      request.get("/api/w/acme/cards"),
+      request.post("/api/w/acme/cards/00000000-0000-4000-8000-000000000000/decision", { data: { id: "decision-0001", action: "merge", round: 0 } }),
       // The doors of our workflow files: a run token, or nothing.
       request.get("/api/runs/context"),
       request.post("/api/runs/result", { data: { version: 1 } }),
@@ -251,6 +280,7 @@ test.describe("no Claude credential passes through the app (PROMPT_MVP §5.1, §
       ["post", `/api/w/${slug}/requests/${id}/attachments`],
       ["post", `/api/w/${slug}/requests/${id}/attachments/${id}`],
       ["delete", `/api/w/${slug}/requests/${id}/attachments/${id}`],
+      ["post", `/api/w/${slug}/cards/${id}/decision`],
     ];
     for (const [method, path] of targets) {
       // In a field the route knows, and hidden deep in one it does not.

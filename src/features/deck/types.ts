@@ -1,6 +1,7 @@
 /**
- * Shapes shown on a Validator card (PROMPT_MVP §6.9).
- * Step 1 fills them with sample data; step 7 fills them from GitHub and QA.
+ * Shapes shown on a Validator card (PROMPT_MVP §6.9). Sample cards fill them
+ * with sample data; a workspace's cards are built on the server from the
+ * request, GitHub and the filmed tests (src/server/services/cards.ts).
  */
 
 export type QaResult = "passed" | "failed" | "blocked";
@@ -26,7 +27,8 @@ export type QaCriterion = {
 
 export type RiskLevel = "low" | "medium" | "high";
 
-export type ChecksState = "passing" | "failing" | "pending";
+/** `none`: the repository runs no check on this commit. It does not block a merge. */
+export type ChecksState = "passing" | "failing" | "pending" | "none";
 
 export type ChangedFile = {
   path: string;
@@ -48,11 +50,18 @@ export type DeckCard = {
   risk: { level: RiskLevel; reasons: string[] };
   checks: ChecksState;
   hasConflict: boolean;
+  /** The branch moved on GitHub after the commit that was checked and tested. */
+  headMoved?: boolean;
   additions: number;
   deletions: number;
   files: ChangedFile[];
-  previewUrl: string;
+  /** `null` when the request has no preview to open. */
+  previewUrl: string | null;
+  /** A workspace's card: the page of the request behind it. */
+  requestUrl?: string;
   githubUrl: string;
+  /** A workspace's card: the request behind it, and which of its rounds this card shows. */
+  request?: { id: string; round: number };
 };
 
 /** The three decisions a Validator can take on a card. */
@@ -63,7 +72,10 @@ export type MergeBlocker =
   | { kind: "checks_failing" }
   | { kind: "checks_pending" }
   | { kind: "conflict" }
-  | { kind: "qa_failed"; count: number };
+  | { kind: "head_moved" }
+  | { kind: "qa_failed"; count: number }
+  /** GitHub itself said no (a rule of the repository, for instance). Only the server can know. */
+  | { kind: "github_refused" };
 
 export const REJECT_REASONS = [
   "notNeeded",

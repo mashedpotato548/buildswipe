@@ -282,3 +282,50 @@ Pour reprendre après une interruption : lire `CLAUDE.md`, puis la dernière ent
 - État combiné des « statuts » GitHub : sans aucun statut, GitHub répond `pending` (lu dans sa documentation) ; à ne pas confondre avec « en cours » à l'étape 7.
 - `npm run check` s'arrête au premier échec : un test unitaire rouge empêche les tests de navigateur de tourner. Toujours lire la dernière ligne.
 - Une capture « pleine page » est coupée (la page défile dans un cadre) : faire défiler puis capturer la fenêtre.
+
+## Session 7 — 8 décembre 2026 (étape 7)
+
+### État
+
+- **Étape 7 : construite et testée ici, de « Send to CTO » jusqu'à la pull request fusionnée, refusée ou renvoyée à l'agent, avec les services de remplacement (GitHub, IA, sandbox, stockage). Rien n'a tourné sur les vrais services.**
+- **Version en ligne : seule la réussite du déploiement est contrôlée** (statut que Vercel écrit sur le commit chez GitHub). Le comportement en ligne des étapes 5, 6 et 7 n'a pas été regardé : il dépend des comptes que le fondateur crée à la fin.
+
+### Ce qui existe
+
+- **Le deck d'un espace montre les vraies cartes** : les demandes envoyées au CTO. Il se met à jour tout seul toutes les 5 secondes. Les cartes d'exemple restent sur `/sample`.
+- **Contenu d'une carte, lu sur GitHub par notre serveur** : titre, demandeur, dépôt, âge ; « What changes » (3 lignes au plus, écrites par notre IA à partir du vrai diff, ou des faits comptés si l'IA n'est pas disponible) ; score de QA qui ouvre le lecteur vidéo ; niveau de risque avec ses raisons ; état de la CI du client ; nombre de fichiers et de lignes ; liste des fichiers ; « Open preview » et « View on GitHub ».
+- **Risque calculé par des règles fixes** (`src/features/deck/risk.ts`), sans IA.
+- **Fusion** (swipe à droite, bouton ou flèche) : 5 secondes pour annuler, puis notre serveur relit GitHub, refuse si la CI échoue ou tourne, s'il y a un conflit, si un test de QA a échoué ou si la branche a bougé ; sinon il fusionne exactement le commit testé (squash par défaut), supprime la branche, détruit la sandbox, prévient le Requester.
+- **Refus** (swipe à gauche) : motif obligatoire, pull request fermée, sandbox détruite, le Requester lit le motif sur sa demande.
+- **Demande de changements** (swipe vers le haut) : l'agent repart sur la même branche avec le texte du Validator, sur le secret Claude du Requester ; la demande revient ensuite comme une nouvelle carte.
+- **Si quelqu'un fusionne ou ferme la pull request directement sur GitHub**, la demande le dit (« Merged on GitHub ») et la carte disparaît.
+- **Écran d'une demande** : encadré « Decision » (fusionnée ou refusée, par qui, motif et note), encadré « Changes requested » avec le bouton « Start the changes » quand l'agent n'a pas pu repartir tout de suite.
+- **Notifications** : « QA failed » à la place de « Ready to review » quand un test a échoué ; « Changes requested » ; « Merged » ; « Rejected ». Le lien d'une notification « New card » ouvre le deck sur cette carte.
+- Base : colonnes `card`, `card_at`, `decision`, `decided_by`, `decision_reason`, `decision_note` sur `requests`, `merge_method` sur `repos`, table `decisions` (migration `0005_cards`). Routes : `/api/w/<espace>/cards` et `/api/w/<espace>/cards/<id>/decision`. L'App GitHub écoute deux événements de plus (`check_suite`, `status`).
+
+### Vérifié ici
+
+- `npm run check` vert : typage, lint, **406 tests unitaires**, **208 tests de bout en bout** (téléphone + ordinateur ; 4 ignorés comme avant).
+- Dans un vrai navigateur, téléphone et ordinateur : la carte arrive sans recharger ; CI en échec → la carte résiste et le serveur refuse aussi ; annulation dans les 5 secondes → rien n'est envoyé à GitHub ; fusion → pull request fusionnée chez le faux GitHub avec le bon titre ; refus avec motif → pull request fermée, motif lu par le Requester ; demande de changements → nouvel agent sur le secret du Requester, puis nouvelle carte ; test de QA échoué → fusion impossible par touche, bouton ou appel direct au serveur ; lecteur vidéo ouvert depuis la carte ; fusion faite sur GitHub → la carte disparaît.
+- Côté serveur : un Requester ou une autre entreprise ne peut ni voir les cartes ni décider ; la même décision envoyée deux fois n'est exécutée qu'une fois ; un second Validator reçoit « déjà traitée » ; une décision coupée en plein milieu est terminée sans double fusion ; une décision prise sur un ancien tour ne touche pas le nouveau code ; la sandbox est bien détruite après fusion ; le diff voyage vers l'IA comme donnée (un fichier qui contient « ignore tes règles » reste une donnée) ; le résumé n'est écrit qu'une fois par commit.
+- Captures d'écran regardées : carte réelle (téléphone et ordinateur), deck vide, demande fusionnée, demande refusée.
+
+### À vérifier avec les vrais comptes (rien de ceci n'a tourné en vrai)
+
+1. **Une vraie fusion** par l'App GitHub : `PUT …/merge` avec le commit attendu, suppression de la branche, et ce que GitHub répond quand une règle de protection de branche l'interdit.
+2. **Sortie du brouillon** par l'appel GraphQL `markPullRequestReadyForReview` avec un jeton d'installation limité à `pull_requests: write` (lu dans la documentation, jamais essayé).
+3. **Les webhooks `check_suite` et `status`** arrivent bien à l'App (ils sont dans le manifeste ; l'App n'est pas encore créée).
+4. **La qualité des résumés « What changes »** écrits par le vrai modèle, et leur coût.
+5. **La fluidité du deck avec de vraies cartes sur un vrai téléphone.**
+6. Les points des sessions 3 à 6 restent ouverts.
+
+### Prochaine étape
+
+Étape 8 : réglages par dépôt (chemins protégés, taille maximale du diff, méthode de fusion, Validators autorisés, QA oui/non), page du journal d'audit avec export CSV, bouton « Load demo data », `docs/SECURITE.md`. Puis la liste des tâches manuelles du fondateur, une par une.
+
+### Pièges rencontrés
+
+- Une touche pressée pendant l'animation de fermeture d'un panneau (lecteur vidéo, motif de refus) était perdue : le panneau garde le focus un instant et arrête les touches. Le deck écoute maintenant le clavier « en phase de capture ».
+- GitHub répond `pending` pour un commit **sans aucun statut** : sans regarder le nombre de statuts, toutes les cartes des dépôts sans CI seraient restées bloquées.
+- Le faux GitHub renvoie des copies des pull requests : pour en modifier une dans un test, passer par `setPullState`.
+- Un Validator n'a pas de lien « Requests » dans la barre (il a « Deck », « Team », « Settings ») : ne pas l'utiliser dans un test de Validator.

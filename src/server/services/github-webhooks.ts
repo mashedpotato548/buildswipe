@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { githubRepoGrants, repos, webhookDeliveries } from "../db/schema";
 import type { Db } from "../db/types";
 import type { GitHub } from "../github/client";
+import { checksNews, pullRequestNews } from "./cards";
 import { settleFromWebhook } from "./claude-links";
 import { afterBuildRun, type RequestDeps } from "./requests";
 import { settleJobFromWebhook } from "./workflow-jobs";
@@ -99,7 +100,8 @@ async function apply(db: Db, github: GitHub, event: string, payload: unknown, no
   }
 
   if (event === "pull_request" && action === "closed") {
-    const number = num(child(payload, "pull_request").number) ?? num(payload.number);
+    const pull = child(payload, "pull_request");
+    const number = num(pull.number) ?? num(payload.number);
     const githubRepoId = num(child(payload, "repository").id);
     if (number === null || githubRepoId === null) return false;
     // Our setup pull request was merged or closed: re-read the repository at the next look.
@@ -108,7 +110,26 @@ async function apply(db: Db, github: GitHub, event: string, payload: unknown, no
       .set({ factsAt: null })
       .where(and(eq(repos.githubRepoId, githubRepoId), eq(repos.setupPrNumber, number), isNull(repos.removedAt)))
       .returning({ id: repos.id });
-    return changed.length > 0;
+    if (changed.length > 0) return true;
+    // The pull request of a request was merged or closed by a person on GitHub itself.
+    if (!requestDeps) return false;
+    return pullRequestNews(db, requestDeps, { githubRepoId, number, fate: pull.merged === true ? "merged" : "closed" }, now);
+  }
+
+  // The pull request of a request changed on GitHub (new commits, draft or not): its card is read again.
+  if (event === "pull_request" && (action === "synchronize" || action === "ready_for_review" || action === "converted_to_draft" || action === "edited")) {
+    const number = num(child(payload, "pull_request").number) ?? num(payload.number);
+    const githubRepoId = num(child(payload, "repository").id);
+    if (number === null || githubRepoId === null || !requestDeps) return false;
+    return pullRequestNews(db, requestDeps, { githubRepoId, number, fate: "changed" }, now);
+  }
+
+  // The checks of a commit moved: the cards on that commit are read again at the next look.
+  if ((event === "check_suite" && action === "completed") || event === "status") {
+    const sha = event === "status" ? str(payload.sha) : str(child(payload, "check_suite").head_sha);
+    const githubRepoId = num(child(payload, "repository").id);
+    if (!sha || !/^[0-9a-f]{40,64}$/.test(sha) || githubRepoId === null) return false;
+    return checksNews(db, { githubRepoId, sha });
   }
 
   return false;

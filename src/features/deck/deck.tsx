@@ -10,8 +10,8 @@ import { ActionBar, DeckStatus, EmptyDeck, LaterButton } from "./deck-pieces";
 import { ChangesSheet, FilesSheet, RejectSheet } from "./decision-sheets";
 import { canMerge } from "./merge-rules";
 import { SwipeCard, type ExitMap, type SwipeCardHandle } from "./swipe-card";
-import type { DeckCard, DecisionAction } from "./types";
-import { useDeck } from "./use-deck";
+import type { DeckCard, DecisionAction, QaCriterion } from "./types";
+import { useDeck, type DeckOptions } from "./use-deck";
 
 type Panel =
   | { kind: "reject" | "changes" | "files" | "qa"; cardId: string }
@@ -43,20 +43,30 @@ export function Deck({
   cards,
   sample = false,
   reportPending = false,
+  options,
+  loadQa,
 }: {
   cards: DeckCard[];
   sample?: boolean;
   /** Share the number of waiting cards with the navigation and the app icon. */
   reportPending?: boolean;
+  /** Where decisions are saved and sent. Without it: the sample deck. */
+  options?: DeckOptions;
+  /**
+   * Recordings whose links live a few minutes are asked for when the player
+   * opens. Without it, the card already carries its recordings.
+   */
+  loadQa?: (card: DeckCard) => Promise<QaCriterion[]>;
 }) {
   // Browser only: the deck depends on what is saved on this device and on the
   // clock. On the server this suspends and the skeleton is sent instead.
   use(browser());
-  const deck = useDeck(cards);
+  const deck = useDeck(cards, options);
   const { queue, state, decide, later, undo, showBlocked, dismissNotice } = deck;
   const lift = useMotionValue(0);
   const topRef = useRef<SwipeCardHandle>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  const [loadedQa, setLoadedQa] = useState<{ cardId: string; criteria: QaCriterion[] } | null>(null);
 
   const top = queue[0];
   const next = queue[1];
@@ -145,8 +155,10 @@ export function Deck({
       }
       event.preventDefault();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    // Capture phase: a sheet that is still closing keeps the focus for a moment and
+    // stops the keys it receives; a key pressed right after "Close" must not be lost.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [panel, attempt, setAside, undo]);
 
   // "Why it can't be merged" fades on its own; an error stays until dismissed.
@@ -158,6 +170,25 @@ export function Deck({
   }, [notice, dismissNotice]);
 
   const panelCard = panel ? state.cards.find((card) => card.id === panel.cardId) : undefined;
+
+  const openQa = useCallback(
+    (card: DeckCard) => {
+      if (!loadQa) {
+        setPanel({ kind: "qa", cardId: card.id });
+        return;
+      }
+      // The player opens once the links to the recordings are there (they live a few minutes).
+      const show = (criteria: QaCriterion[]) => {
+        setLoadedQa({ cardId: card.id, criteria });
+        setPanel({ kind: "qa", cardId: card.id });
+      };
+      loadQa(card)
+        .then(show)
+        .catch(() => show(card.qa));
+    },
+    [loadQa],
+  );
+  const qaCriteria = panel?.kind === "qa" ? (loadedQa?.cardId === panel.cardId ? loadedQa.criteria : (panelCard?.qa ?? [])) : [];
   const closePanel = (open: boolean) => {
     if (!open) setPanel(null);
   };
@@ -177,7 +208,7 @@ export function Deck({
           onUndo={undo}
           onDismiss={dismissNotice}
         />
-        {notice?.kind === "error" ? null : <LaterButton disabled={!top} onClick={setAside} />}
+        {notice?.kind === "error" || notice?.kind === "gone" ? null : <LaterButton disabled={!top} onClick={setAside} />}
       </div>
 
       {/* The stack. The bottom margin leaves room for the card underneath to peek. */}
@@ -200,7 +231,7 @@ export function Deck({
               mergeBlocked={!canMerge(next)}
               onSwipe={onSwipe}
               onBlocked={() => showBlocked(next.id)}
-              onOpenQa={() => setPanel({ kind: "qa", cardId: next.id })}
+              onOpenQa={() => openQa(next)}
               onShowFiles={() => setPanel({ kind: "files", cardId: next.id })}
             />
           ) : null}
@@ -215,7 +246,7 @@ export function Deck({
               mergeBlocked={!canMerge(top)}
               onSwipe={onSwipe}
               onBlocked={() => showBlocked(top.id)}
-              onOpenQa={() => setPanel({ kind: "qa", cardId: top.id })}
+              onOpenQa={() => openQa(top)}
               onShowFiles={() => setPanel({ kind: "files", cardId: top.id })}
             />
           ) : null}
@@ -263,7 +294,7 @@ export function Deck({
         open={panel?.kind === "qa"}
         onOpenChange={closePanel}
         title={panelCard?.title ?? ""}
-        criteria={panel?.kind === "qa" ? (panelCard?.qa ?? []) : []}
+        criteria={qaCriteria}
       />
     </div>
   );

@@ -14,7 +14,7 @@ export const APP_PERMISSIONS = {
   statuses: "read",
 } as const;
 
-export const APP_EVENTS = ["workflow_run", "pull_request"] as const;
+export const APP_EVENTS = ["workflow_run", "pull_request", "check_suite", "status"] as const;
 
 export function buildAppManifest(origin: string) {
   const base = origin.replace(/\/+$/, "");

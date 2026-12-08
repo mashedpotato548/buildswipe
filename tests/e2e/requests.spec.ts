@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { expect, test, type APIRequestContext, type Browser } from "@playwright/test";
-import { freePort, tinyConfig } from "../support/local-sandbox";
-import { github, githubAccount, installWorkflows } from "./support/github";
-import { addSandboxRepo, connectClaude, latestRun } from "./support/preview";
-import { agentBuilds, agentTests, AGENT_REPORT } from "./support/requests";
+import { expect, test } from "@playwright/test";
+import { github } from "./support/github";
+import { latestRun } from "./support/preview";
+import { agentBuilds, agentTests, AGENT_REPORT, requestWorkspace as workspace } from "./support/requests";
 import { acceptByApi, cookieHeader, createWorkspaceByApi, inviteByApi, person, sessionFor, type Person } from "./support/session";
 
 const as = (who: Person) => ({ headers: cookieHeader(who) });
@@ -13,39 +12,6 @@ const changed = (heading: string) => ({ "server.js": SERVER.replace("Tiny app is
 const WORDS = "Our sales team needs a button on the orders page to export the list as a spreadsheet.";
 /** A real, tiny PNG (four grey pixels), so that the browser can show it. */
 const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR4nGNoAAMGCAUAKg4GARWeQtcAAAAASUVORK5CYII=", "base64");
-
-/**
- * A workspace ready for requests: a repository connected with its workflow
- * files merged, and a Requester whose Claude secret has been tested. With
- * `preview`, the repository also has a reviewed preview configuration.
- */
-async function workspace(browser: Browser, request: APIRequestContext, baseURL: string, options: { preview?: boolean } = {}) {
-  const admin = person("cto");
-  const rita = person("rita");
-  const slug = await createWorkspaceByApi(request, admin, "Acme");
-  await githubAccount(admin, [{ name: "shop" }]);
-  const fullName = `${admin.handle}/shop`;
-  addSandboxRepo(fullName);
-
-  const adminPage = await sessionFor(browser, admin, baseURL);
-  await adminPage.context().addCookies([{ name: "gh_user", value: admin.handle, url: process.env.E2E_GITHUB_URL! }]);
-  await adminPage.goto(`/w/${slug}/repos`);
-  await adminPage.getByTestId("connect-github").click();
-  await adminPage.getByTestId("repo-choice").filter({ hasText: fullName }).getByTestId("repo-connect").click();
-  await expect(adminPage).toHaveURL(/\/repos\/[0-9a-f-]{36}$/);
-  const repoId = new URL(adminPage.url()).pathname.split("/").at(-1)!;
-  await installWorkflows(request, admin, slug, repoId, fullName);
-
-  await acceptByApi(request, rita, await inviteByApi(request, admin, slug, rita.email, "requester"));
-  await connectClaude(request, rita, slug, repoId, fullName, "CLAUDE_TOKEN_RITA");
-
-  if (options.preview) {
-    const base = `/api/w/${slug}/repos/${repoId}/preview`;
-    expect((await request.put(base, { data: { config: tinyConfig(await freePort()) }, ...as(admin) })).status()).toBe(200);
-    expect((await request.put(`${base}/values`, { data: { name: "API_TOKEN", value: "pk_test_e2e_4242424242" }, ...as(admin) })).status()).toBe(200);
-  }
-  return { admin, rita, slug, fullName, repoId, adminPage, ritaPage: await sessionFor(browser, rita, baseURL) };
-}
 
 const stage = (page: import("@playwright/test").Page) => page.getByTestId("request-stage");
 

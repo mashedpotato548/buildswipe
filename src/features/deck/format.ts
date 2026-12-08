@@ -25,6 +25,10 @@ export function describeBlocker(blocker: MergeBlocker): string {
       return m.deck.blocked.checksPending;
     case "conflict":
       return m.deck.blocked.conflict;
+    case "head_moved":
+      return m.deck.blocked.headMoved;
+    case "github_refused":
+      return m.deck.blocked.githubRefused;
     case "qa_failed":
       return m.deck.blocked.qaFailed(blocker.count);
   }

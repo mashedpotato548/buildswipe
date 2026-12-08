@@ -42,6 +42,20 @@ export function DeckStatus({
     );
   }
 
+  if (notice?.kind === "gone") {
+    return (
+      <div role="status" data-testid="deck-gone" className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className="min-w-0 flex-1 text-small">
+          <p className="font-semibold">{m.deck.gone.title}</p>
+          <p className="text-muted">{m.deck.gone.body}</p>
+        </div>
+        <Button size="sm" onClick={onDismiss}>
+          {m.deck.error.dismiss}
+        </Button>
+      </div>
+    );
+  }
+
   if (notice?.kind === "blocked") {
     return (
       <div role="status" data-testid="deck-blocked" className="min-w-0 flex-1 text-small">

@@ -99,7 +99,8 @@ export function RequestScreen({ slug, initial }: { slug: string; initial: Reques
       if (result.ok) setView(result.request);
     },
     POLL_MS,
-    working || previewStarting,
+    // While an agent works, and while the CTO has it: their decision shows up here without a reload.
+    working || previewStarting || view.status === "awaiting_validator",
   );
 
   /** Runs one action. `adopt`: the sheet on screen follows what the server wrote. */
@@ -153,7 +154,10 @@ export function RequestScreen({ slug, initial }: { slug: string; initial: Reques
     });
 
   const reviewable = view.status === "ready_for_requester" || view.status === "awaiting_validator";
-  const tracked = view.branch !== null && !reviewable && view.status !== "spec_ready";
+  const decided = view.status === "merged" || view.status === "rejected" || view.status === "changes_requested";
+  const tracked = view.branch !== null && !reviewable && !decided && view.status !== "spec_ready";
+  const decision = view.decision;
+  const asked = view.feedback.findLast((item) => item.kind === "validator");
   const answered = view.questions.some((question) => (answers[question] ?? "").trim().length > 0);
 
   return (
@@ -177,6 +181,55 @@ export function RequestScreen({ slug, initial }: { slug: string; initial: Reques
         <p role="alert" className="text-negative" data-testid="request-error">
           {error}
         </p>
+      ) : null}
+
+      {decision ? (
+        <Section title={t.decision.title}>
+          <div className="flex flex-col gap-1.5 rounded-base border bg-surface p-2" data-testid="request-decision" data-kind={decision.kind} data-on={decision.on}>
+            <p className="font-semibold">
+              {decision.kind === "merged"
+                ? decision.on === "github"
+                  ? t.decision.mergedOnGithub
+                  : decision.by
+                    ? t.decision.mergedBy(decision.by)
+                    : t.decision.merged
+                : decision.on === "github"
+                  ? t.decision.closedOnGithub
+                  : decision.by
+                    ? t.decision.rejectedBy(decision.by)
+                    : t.decision.rejected}
+            </p>
+            {decision.reason ? (
+              <p data-testid="decision-reason">
+                <span className="text-small font-semibold text-muted">{t.decision.reason}</span>
+                <span className="block">{m.reject.reasons[decision.reason]}</span>
+              </p>
+            ) : null}
+            {decision.note ? (
+              <p data-testid="decision-note">
+                <span className="text-small font-semibold text-muted">{t.decision.note}</span>
+                <span className="block whitespace-pre-line">{decision.note}</span>
+              </p>
+            ) : null}
+            <p className="text-muted">{decision.kind === "merged" ? t.decision.mergedBody : t.decision.rejectedBody}</p>
+          </div>
+        </Section>
+      ) : null}
+
+      {view.status === "changes_requested" ? (
+        <Section title={t.changesAsked.title}>
+          <div className="flex flex-col gap-1.5 rounded-base border bg-surface p-2" data-testid="request-changes-asked">
+            <p className="text-muted">{view.can.startChanges ? t.changesAsked.body : t.changesAsked.waiting}</p>
+            {asked ? <p className="whitespace-pre-line">{asked.text}</p> : null}
+            {view.can.startChanges ? (
+              <div>
+                <Button variant="primary" disabled={busy} onClick={() => run(() => post({ action: "startChanges" }))} data-testid="start-changes">
+                  {t.changesAsked.start}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </Section>
       ) : null}
 
       {view.status === "failed" ? (
@@ -370,6 +423,7 @@ export function RequestScreen({ slug, initial }: { slug: string; initial: Reques
             {view.feedback.map((item) => (
               <li key={`${item.round}-${item.at}`} className="whitespace-pre-line p-1.5" data-kind={item.kind}>
                 {item.kind === "qa" ? <span className="block text-small text-muted">{t.qa.fromTests}</span> : null}
+                {item.kind === "validator" ? <span className="block text-small text-muted">{t.changesAsked.fromValidator}</span> : null}
                 {item.text}
               </li>
             ))}

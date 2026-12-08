@@ -147,6 +147,7 @@ describe("requests", () => {
       ai: createSpecWriter({ apiKey: "test-key", model: "claude-haiku-5-5", baseUrl: null }, fakeAnthropicFetch(aiCalls) as typeof fetch),
       push: null,
       storage: null,
+      summarizer: null,
       appUrl: "https://app.test",
     };
     port = await freePort();
@@ -649,7 +650,9 @@ describe("requests", () => {
       ]);
       // A failed criterion: the Requester may ask for a fix, or send it to the CTO all the same.
       expect(view.can).toMatchObject({ askFix: true, rerunQa: false, send: true, askChange: true });
-      expect(await told("request.ready")).toEqual([ritaViewer.id]);
+      // A filmed test failed: the Requester is told exactly that, once, instead of "Ready to review".
+      expect(await told("request.qaFailed")).toEqual([ritaViewer.id]);
+      expect(await told("request.ready")).toEqual([]);
       const audit = (await db.select().from(auditEvents)).filter((row) => row.action.startsWith("request.qa"));
       expect(audit.map((row) => [row.action, row.detail])).toEqual([
         ["request.qaStarted", { request: 1, round: 0 }],
@@ -681,7 +684,7 @@ describe("requests", () => {
       await expect(openQaPreview(db, deps, jobId)).rejects.toSatisfy(rejectsWith("notFound"));
       await qaEnds(run.id);
       expect((await getRequest(db, deps, rita, building.id)).qa!.score).toEqual({ passed: 1, failed: 1, blocked: 0, total: 2 });
-      expect(await told("request.ready")).toEqual([ritaViewer.id]);
+      expect(await told("request.qaFailed")).toEqual([ritaViewer.id]);
     }, 120_000);
 
     it("never shows as passed a test without its recording, cleans the report, and keeps each kind of run to its own routes", async () => {
@@ -759,7 +762,9 @@ describe("requests", () => {
       // Everything passed: nothing to fix, nothing to run again.
       expect(view.can).toMatchObject({ askFix: false, rerunQa: false, send: true });
       await expect(askFix(db, deps, rita, building.id)).rejects.toSatisfy(rejectsWith("conflict"));
-      expect(await told("request.ready")).toHaveLength(2);
+      // One notification per state change: "QA failed" for the first commit, "Ready to review" for the second.
+      expect(await told("request.qaFailed")).toHaveLength(1);
+      expect(await told("request.ready")).toHaveLength(1);
     }, 180_000);
 
     it("says so when the tests could not run, and lets the Requester run them again on the same commit", async () => {

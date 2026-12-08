@@ -32,7 +32,7 @@ Idées notées en chemin, hors périmètre du MVP. On n'y touche pas maintenant.
 - **Branches d'attente oubliées** (`buildswipe/staged/…`) quand une exécution meurt entre la poussée et notre lecture : les supprimer au passage suivant ou par un ménage périodique.
 - **Annuler une demande** (brouillon ou en cours) et arrêter l'exécution GitHub correspondante.
 - **Suggestions de l'IA pendant la saisie** de la fiche (réécrire un critère, proposer un test).
-- **Lien « Requests » dans la barre pour un Validator** : il voit déjà la liste par son adresse ; ses cartes arrivent à l'étape 7.
+- **Lien « Requests » dans la barre pour un Validator** : il voit déjà la liste par son adresse, et chaque carte du deck ouvre sa demande (« Open request »).
 - **Fiche en français ou en arabe** : aujourd'hui toujours en anglais, quelle que soit la langue de la demande.
 - **Règle de sécurité du navigateur pour nos pages** (« Content-Security-Policy ») : aujourd'hui nos pages n'en ont pas (seul le fichier des notifications en a une) ; elle limiterait d'où viennent scripts, images et vidéos (notre site et le stockage). À poser avec `docs/SECURITE.md`.
 - **Images jointes après la confirmation** (sur une demande de changement, ou pour montrer un défaut vu dans l'aperçu) : aujourd'hui seulement avant « Confirm and build ».
@@ -44,3 +44,11 @@ Idées notées en chemin, hors périmètre du MVP. On n'y touche pas maintenant.
 - **Relancer un seul critère** au lieu de toute la série.
 - **Prévenir le Requester avant la suppression des vidéos** (30 jours) ou permettre de les garder plus longtemps sur une offre payante.
 - **Cloudflare R2 à la place de Vercel Blob** si les limites de l'offre gratuite gênent : l'interface `StorageProvider` est prête pour un second fournisseur.
+- **Mettre la branche à jour quand elle a un conflit** avec la branche principale : aujourd'hui la carte dit « Conflict » et le Validator demande des changements pour que l'agent s'en occupe.
+- **Nom de chaque vérification de la CI sur la carte** (laquelle échoue) : aujourd'hui un seul état global, le détail est sur GitHub.
+- **Supprimer la branche d'une demande refusée** après un délai (aujourd'hui gardée sans limite), et rouvrir une demande refusée.
+- **File de fusion de GitHub (« merge queue »)** et fusions qui demandent une revue obligatoire : aujourd'hui GitHub refuse et la carte dit « GitHub refused the merge ».
+- **Résumé de carte dans la langue du Validator** (toujours en anglais aujourd'hui), et résumé refait quand la fiche change.
+- **Dire au second Validator qui a décidé** quand sa carte disparaît (« Already handled » sans nom aujourd'hui).
+- **Plus de 300 fichiers dans une pull request** : la carte en liste 300 et le dit ; le risque est calculé sur cette partie seulement.
+- **Annuler « Later » à distance** : les cartes mises de côté le sont sur l'appareil seulement (un autre téléphone les montre encore).

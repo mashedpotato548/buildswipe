@@ -26,6 +26,8 @@ export const RATE_RULES = {
   requestBuild: { limit: 30, windowSeconds: 3_600 },
   /** Filmed QA runs a workspace may start. */
   qaStart: { limit: 40, windowSeconds: 3_600 },
+  /** "What changes" summaries our AI writes for a workspace's cards (one per commit sent to the Validators). */
+  cardSummary: { limit: 60, windowSeconds: 3_600 },
   /** Images a person may attach to requests. */
   attachmentAdd: { limit: 40, windowSeconds: 3_600 },
 } as const satisfies Record<string, RateRule>;

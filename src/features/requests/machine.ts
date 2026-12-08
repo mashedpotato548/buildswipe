@@ -36,7 +36,8 @@ export type RequestEvent =
   | { type: "validatorAskedChanges" }
   | { type: "retried" } // a person relaunches the agent after a failed build
   | { type: "previewRetried" } // a person restarts a preview that failed to start
-  | { type: "pullClosed" }; // the pull request was closed on GitHub, outside BuildSwipe
+  | { type: "pullClosed" } // the pull request was closed on GitHub, outside BuildSwipe
+  | { type: "pullMerged" }; // a person merged the pull request on GitHub itself
 
 export function isRequestState(value: unknown): value is RequestState {
   return typeof value === "string" && (STATES as readonly string[]).includes(value);
@@ -79,9 +80,24 @@ export function next(state: RequestState, event: RequestEvent): RequestState | n
       return state === "failed" ? "preview_starting" : null;
     case "pullClosed":
       // Someone closed the pull request on GitHub: nothing is left to review or merge.
-      return isOpen(state) && state !== "draft" && state !== "spec_ready" ? "rejected" : null;
+      return hasPull(state) ? "rejected" : null;
+    case "pullMerged":
+      // GitHub says the code is in. That was a person with write access there, never our agent:
+      // the agent holds no token that can merge. The request says what is true.
+      return hasPull(state) ? "merged" : null;
   }
 }
+
+/** States in which a request may have an open pull request on GitHub. */
+function hasPull(state: RequestState): boolean {
+  return isOpen(state) && state !== "draft" && state !== "spec_ready";
+}
+
+/**
+ * The only two events that end in `merged`: a Validator's decision in
+ * BuildSwipe, or GitHub reporting that a person merged the pull request there.
+ */
+export const MERGING_EVENTS: readonly RequestEvent["type"][] = ["merged", "pullMerged"];
 
 /** Nothing more will happen to a request in one of these states. */
 export const FINAL: readonly RequestState[] = ["merged", "rejected"];

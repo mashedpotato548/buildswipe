@@ -13,6 +13,7 @@ const checksTone: Record<ChecksState, Tone> = {
   passing: "positive",
   failing: "negative",
   pending: "neutral",
+  none: "neutral",
 };
 const qaTone: Record<QaResult, Tone> = { passed: "positive", failed: "negative", blocked: "caution" };
 
@@ -110,8 +111,8 @@ export function CardFace({
         </Row>
         <Row label={m.card.checks}>
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-            <Status tone={card.hasConflict ? "negative" : checksTone[card.checks]}>
-              {card.hasConflict ? m.card.conflict : m.card.checksState[card.checks]}
+            <Status tone={card.hasConflict || card.headMoved ? "negative" : checksTone[card.checks]}>
+              {card.hasConflict ? m.card.conflict : card.headMoved ? m.card.branchMoved : m.card.checksState[card.checks]}
             </Status>
             <button
               type="button"
@@ -131,15 +132,17 @@ export function CardFace({
       </dl>
 
       <footer className="grid grid-cols-2 gap-1">
+        {/* Without a preview to open, the request itself is the way in (a stopped preview restarts there). */}
         <LinkButton
           size="sm"
-          href={card.previewUrl}
+          href={card.previewUrl ?? card.requestUrl ?? "#"}
           target="_blank"
           rel="noreferrer"
           tabIndex={tabIndex}
           draggable={false}
+          data-testid="card-preview"
         >
-          {m.card.openPreview}
+          {card.previewUrl || !card.requestUrl ? m.card.openPreview : m.card.openRequest}
         </LinkButton>
         <LinkButton
           size="sm"

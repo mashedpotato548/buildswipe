@@ -3,7 +3,7 @@ import { SPEC_LIMITS } from "@/features/requests/spec";
 import { AppError } from "@/server/errors";
 import { route } from "@/server/http";
 import { requestDeps } from "@/server/services/request-deps";
-import { answerQuestions, askChange, askFix, confirmRequest, getRequest, rerunQa, restartPreview, retryRequest, saveSpec, sendToValidator } from "@/server/services/requests";
+import { answerQuestions, askChange, askFix, confirmRequest, getRequest, rerunQa, restartPreview, retryRequest, saveSpec, sendToValidator, startChanges } from "@/server/services/requests";
 import { requireScope } from "@/server/tenant";
 
 type Params = { slug: string; id: string };
@@ -36,6 +36,7 @@ const actionBody = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("restartPreview") }),
   z.strictObject({ action: z.literal("fix") }),
   z.strictObject({ action: z.literal("rerunQa") }),
+  z.strictObject({ action: z.literal("startChanges") }),
 ]);
 
 /** What a person does with a request. Who may do what, and when, is decided by the service and the state machine. */
@@ -60,5 +61,7 @@ export const POST = route<z.infer<typeof actionBody>, Params>({ body: actionBody
       return { request: await askFix(db, deps, scope, id) };
     case "rerunQa":
       return { request: await rerunQa(db, deps, scope, id) };
+    case "startChanges":
+      return { request: await startChanges(db, deps, scope, id) };
   }
 });

@@ -1,9 +1,46 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { expect, type APIRequestContext } from "@playwright/test";
-import { commitLocalBranch } from "../../support/local-sandbox";
-import { deliver, github } from "./github";
-import { latestRun } from "./preview";
+import { expect, type APIRequestContext, type Browser } from "@playwright/test";
+import { commitLocalBranch, freePort, tinyConfig } from "../../support/local-sandbox";
+import { deliver, github, githubAccount, installWorkflows } from "./github";
+import { addSandboxRepo, connectClaude, latestRun } from "./preview";
+import { acceptByApi, cookieHeader, createWorkspaceByApi, inviteByApi, person, sessionFor, type Person } from "./session";
+
+const as = (who: Person) => ({ headers: cookieHeader(who) });
+
+/**
+ * A workspace ready for requests: a repository connected with its workflow
+ * files merged, and a Requester whose Claude secret has been tested. With
+ * `preview`, the repository also has a reviewed preview configuration.
+ */
+export async function requestWorkspace(browser: Browser, request: APIRequestContext, baseURL: string, options: { preview?: boolean } = {}) {
+  const admin = person("cto");
+  const rita = person("rita");
+  const slug = await createWorkspaceByApi(request, admin, "Acme");
+  await githubAccount(admin, [{ name: "shop" }]);
+  const fullName = `${admin.handle}/shop`;
+  addSandboxRepo(fullName);
+
+  const adminPage = await sessionFor(browser, admin, baseURL);
+  await adminPage.context().addCookies([{ name: "gh_user", value: admin.handle, url: process.env.E2E_GITHUB_URL! }]);
+  await adminPage.goto(`/w/${slug}/repos`);
+  await adminPage.getByTestId("connect-github").click();
+  await adminPage.getByTestId("repo-choice").filter({ hasText: fullName }).getByTestId("repo-connect").click();
+  await expect(adminPage).toHaveURL(/\/repos\/[0-9a-f-]{36}$/);
+  const repoId = new URL(adminPage.url()).pathname.split("/").at(-1)!;
+  await installWorkflows(request, admin, slug, repoId, fullName);
+
+  await acceptByApi(request, rita, await inviteByApi(request, admin, slug, rita.email, "requester"));
+  await connectClaude(request, rita, slug, repoId, fullName, "CLAUDE_TOKEN_RITA");
+
+  if (options.preview) {
+    const base = `/api/w/${slug}/repos/${repoId}/preview`;
+    expect((await request.put(base, { data: { config: tinyConfig(await freePort()) }, ...as(admin) })).status()).toBe(200);
+    expect((await request.put(`${base}/values`, { data: { name: "API_TOKEN", value: "pk_test_e2e_4242424242" }, ...as(admin) })).status()).toBe(200);
+  }
+  return { admin, rita, slug, fullName, repoId, adminPage, ritaPage: await sessionFor(browser, rita, baseURL) };
+}
+
 
 export const AGENT_REPORT = {
   summary: "The home page now announces the export button the sales team asked for.",

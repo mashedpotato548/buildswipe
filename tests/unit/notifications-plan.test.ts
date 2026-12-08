@@ -48,6 +48,16 @@ describe("what a notification says (PROMPT_MVP §6.11)", () => {
     expect(new Set(titles.map((planned) => planned.dedupeKey)).size).toBe(4);
   });
 
+  it("tells the Requester when the Validator asks for changes, once per round", () => {
+    const first = planNotification({ kind: "request.changes", requestId: "r1", title: "CSV export", round: 1 }, context);
+    expect(first).toMatchObject({ title: "Changes requested", body: "CSV export", url: "/w/acme/requests/r1", tag: "request:r1" });
+    const again = planNotification({ kind: "request.changes", requestId: "r1", title: "CSV export", round: 2 }, context);
+    expect(again.dedupeKey).not.toBe(first.dedupeKey);
+    // A request tested twice may fail twice: one "QA failed" per round.
+    const failed = [0, 1].map((round) => planNotification({ kind: "request.qaFailed", requestId: "r1", title: "CSV export", round }, context).dedupeKey);
+    expect(new Set(failed).size).toBe(2);
+  });
+
   it("always links inside the app", () => {
     const planned = planNotification({ kind: "card.new", cardId: "//evil.example", title: "x" }, context);
     expect(planned.url.startsWith("/w/acme/deck?card=")).toBe(true);

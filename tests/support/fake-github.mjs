@@ -67,6 +67,8 @@ export class FakeGitHub {
       branches: new Map([["main", { sha: sha(`${owner}/${name}`), files: new Map() }]]),
       commits: new Map([[sha(`${owner}/${name}`), { parent: null, files: new Map() }]]),
       pulls: [],
+      // What the repository's own CI reported on a commit: sha -> { runs, statuses }.
+      checks: new Map(),
       // Names of Actions secrets, and which of them hold a credential Claude accepts.
       secrets: new Set(secrets.map((secret) => (typeof secret === "string" ? secret : secret.name))),
       badSecrets: new Set(secrets.filter((secret) => typeof secret !== "string" && secret.valid === false).map((s) => s.name)),
@@ -96,13 +98,107 @@ export class FakeGitHub {
     const repo = this.repo(fullName);
     const pull = repo.pulls.find((candidate) => candidate.number === number && candidate.state === "open");
     if (!pull) throw new Error("fake GitHub: no such open pull request");
+    this.#merge(repo, pull);
+    return { repositoryId: repo.id, number };
+  }
+
+  #merge(repo, pull) {
     const head = repo.branches.get(pull.head);
     const base = repo.branches.get(pull.base);
+    pull.headSha = head.sha;
     for (const [path, file] of head.files) base.files.set(path, file);
     base.sha = this.#commit(repo, base.sha, base.files, `merge:${head.sha}`);
     pull.state = "closed";
     pull.merged = true;
+  }
+
+  /** A person with access to the repository closes a pull request without merging it. */
+  closePull(fullName, number) {
+    const repo = this.repo(fullName);
+    const pull = repo.pulls.find((candidate) => candidate.number === number && candidate.state === "open");
+    if (!pull) throw new Error("fake GitHub: no such open pull request");
+    pull.state = "closed";
     return { repositoryId: repo.id, number };
+  }
+
+  /** What GitHub sends when a pull request is closed (merged or not). */
+  pullClosedPayload(fullName, number) {
+    const repo = this.repo(fullName);
+    const pull = repo.pulls.find((candidate) => candidate.number === number);
+    return {
+      action: "closed",
+      number,
+      pull_request: { number, state: pull.state, merged: pull.merged === true, title: pull.title, body: pull.body },
+      repository: { id: repo.id, full_name: fullName },
+      installation: { id: repo.installationId },
+    };
+  }
+
+  /**
+   * What the repository's own CI says about the commit at the head of a pull
+   * request. `runs`: [{ name, status, conclusion, app }]; `statuses`: { state, total }.
+   * Returns the webhook GitHub would send when a check suite completes.
+   * @param {string} fullName
+   * @param {number} number
+   * @param {{ runs?: { name: string, status?: string, conclusion?: string, app?: string }[], statuses?: { state: string, total: number } }} [reported]
+   */
+  setChecks(fullName, number, { runs = [], statuses = { state: "pending", total: 0 } } = {}) {
+    const repo = this.repo(fullName);
+    const pull = repo.pulls.find((candidate) => candidate.number === number);
+    if (!pull) throw new Error("fake GitHub: no such pull request");
+    const head = repo.branches.get(pull.head)?.sha ?? pull.headSha;
+    repo.checks.set(head, { runs, statuses });
+    return {
+      action: "completed",
+      check_suite: { head_sha: head, status: "completed", conclusion: runs.some((run) => run.conclusion === "failure") ? "failure" : "success" },
+      repository: { id: repo.id, full_name: fullName },
+      installation: { id: repo.installationId },
+    };
+  }
+
+  /**
+   * `conflict`: the branch no longer merges cleanly. `refuse`: a rule of the repository forbids the merge. `computing`: GitHub has not worked out mergeability yet.
+   * @param {string} fullName
+   * @param {number} number
+   * @param {{ conflict?: boolean, refuse?: boolean, computing?: boolean, draft?: boolean }} [state]
+   */
+  setPullState(fullName, number, { conflict, refuse, computing, draft } = {}) {
+    const pull = this.repo(fullName).pulls.find((candidate) => candidate.number === number);
+    if (!pull) throw new Error("fake GitHub: no such pull request");
+    if (conflict !== undefined) pull.conflict = conflict;
+    if (refuse !== undefined) pull.refuse = refuse;
+    if (computing !== undefined) pull.computing = computing;
+    if (draft !== undefined) pull.draft = draft;
+  }
+
+  /** What changed between two branches, as a pull request shows it. */
+  #changes(repo, base, head) {
+    let mergeBase = head.sha;
+    while (mergeBase && !this.#isAncestor(repo, mergeBase, base.sha)) mergeBase = repo.commits.get(mergeBase)?.parent ?? null;
+    const before = repo.commits.get(mergeBase)?.files ?? new Map();
+    const lines = (text) => (text === "" ? [] : String(text).split("\n"));
+    const files = [];
+    const entry = (path, status, oldText, newText) => {
+      const was = lines(oldText);
+      const now = lines(newText);
+      const added = now.filter((line) => !was.includes(line));
+      const removed = was.filter((line) => !now.includes(line));
+      files.push({
+        filename: path,
+        status,
+        additions: added.length,
+        deletions: removed.length,
+        changes: added.length + removed.length,
+        patch: [`@@ -1,${was.length} +1,${now.length} @@`, ...removed.map((line) => `-${line}`), ...added.map((line) => `+${line}`)].join("\n"),
+      });
+    };
+    for (const [path, file] of head.files) {
+      const old = before.get(path);
+      if (!old) entry(path, "added", "", file.text);
+      else if (old.sha !== file.sha) entry(path, "modified", old.text, file.text);
+    }
+    for (const [path, old] of before) if (!head.files.has(path)) entry(path, "removed", old.text, "");
+    return { files, mergeBase };
   }
 
   /** @param {string} fullName @param {string} name @param {{ valid?: boolean }} [options] */
@@ -322,6 +418,22 @@ export class FakeGitHub {
     let match = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path);
     if (match && method === "POST") return this.#installationToken(bearer, Number(match[1]), body ?? {});
 
+    // The one GraphQL call we make: take a pull request out of draft.
+    if (path === "/graphql" && method === "POST") {
+      const grant = this.tokens.get(bearer);
+      if (!grant) return json(401, { message: "Bad credentials" });
+      const refused = (message) => json(200, { data: { markPullRequestReadyForReview: null }, errors: [{ message }] });
+      if (!/markPullRequestReadyForReview/.test(String(body?.query ?? ""))) return refused("Unknown mutation");
+      for (const repo of this.repos.values()) {
+        const pull = repo.pulls.find((candidate) => candidate.nodeId === body?.variables?.id);
+        if (!pull) continue;
+        if (!grant.repoIds.includes(repo.id) || grant.permissions.pull_requests !== "write") return refused("Resource not accessible by integration");
+        pull.draft = false;
+        return json(200, { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } });
+      }
+      return refused("Could not resolve to a node");
+    }
+
     match = /^\/repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
     if (match) {
       const repo = this.repos.get(`${decodeURIComponent(match[1])}/${decodeURIComponent(match[2])}`);
@@ -492,16 +604,8 @@ export class FakeGitHub {
       const head = repo.branches.get(decodeURIComponent(match[2]));
       if (!base || !head) return json(404, { message: "Not Found" });
       // What `head` changed since it left `base`: compared with their common ancestor, as a pull request is.
-      let mergeBase = head.sha;
-      while (mergeBase && !this.#isAncestor(repo, mergeBase, base.sha)) mergeBase = repo.commits.get(mergeBase)?.parent ?? null;
-      const before = repo.commits.get(mergeBase)?.files ?? new Map();
-      const files = [];
-      for (const [path, file] of head.files) {
-        const old = before.get(path);
-        if (!old) files.push({ filename: path, status: "added" });
-        else if (old.sha !== file.sha) files.push({ filename: path, status: "modified" });
-      }
-      for (const path of before.keys()) if (!head.files.has(path)) files.push({ filename: path, status: "removed" });
+      const { files: changed, mergeBase } = this.#changes(repo, base, head);
+      const files = changed.map((file) => ({ filename: file.filename, status: file.status }));
       let ahead = 0;
       for (let at = head.sha; at && at !== mergeBase; at = repo.commits.get(at)?.parent ?? null) ahead += 1;
       let behind = 0;
@@ -537,6 +641,8 @@ export class FakeGitHub {
           draft: body.draft === true,
           state: "open",
           merged: false,
+          nodeId: `PR_${randomBytes(8).toString("hex")}`,
+          headSha: head.sha,
           htmlUrl: `${this.webUrl ?? "https://github.test"}/${repo.owner}/${repo.name}/pull/${number}`,
         };
         repo.pulls.push(pull);
@@ -550,7 +656,68 @@ export class FakeGitHub {
       if (!pull) return json(404, { message: "Not Found" });
       if (typeof body.body === "string") pull.body = body.body;
       if (typeof body.title === "string") pull.title = body.title;
-      return json(200, { number: pull.number, html_url: pull.htmlUrl });
+      if (body.state === "closed" && pull.state === "open") pull.state = "closed";
+      return json(200, { number: pull.number, html_url: pull.htmlUrl, state: pull.state });
+    }
+
+    if ((match = /^pulls\/(\d+)(\/files|\/merge)?$/.exec(rest)) && (method === "GET" || method === "PUT")) {
+      const pull = repo.pulls.find((candidate) => candidate.number === Number(match[1]));
+      const head = pull ? repo.branches.get(pull.head) : null;
+      const base = pull ? repo.branches.get(pull.base) : null;
+      if (pull && head) pull.headSha = head.sha;
+
+      if (method === "GET" && !match[2]) {
+        if (!allows("pull_requests", "read")) return denied();
+        if (!pull) return json(404, { message: "Not Found" });
+        const changed = head && base && !pull.merged ? this.#changes(repo, base, head).files : [];
+        return json(200, {
+          number: pull.number,
+          node_id: pull.nodeId,
+          state: pull.state,
+          merged: pull.merged,
+          draft: pull.draft,
+          mergeable: pull.state !== "open" || pull.computing ? null : !pull.conflict,
+          mergeable_state: pull.conflict ? "dirty" : pull.draft ? "draft" : "clean",
+          head: { ref: pull.head, sha: pull.headSha },
+          base: { ref: pull.base },
+          additions: changed.reduce((sum, file) => sum + file.additions, 0),
+          deletions: changed.reduce((sum, file) => sum + file.deletions, 0),
+          changed_files: changed.length,
+          html_url: pull.htmlUrl,
+        });
+      }
+
+      if (method === "GET" && match[2] === "/files") {
+        if (!allows("pull_requests", "read")) return denied();
+        if (!pull || !head || !base) return json(404, { message: "Not Found" });
+        const page = Number(url.searchParams.get("page") ?? 1);
+        return json(200, this.#changes(repo, base, head).files.slice((page - 1) * 100, page * 100));
+      }
+
+      if (method === "PUT" && match[2] === "/merge") {
+        // Merging writes to the base branch: GitHub asks for "contents: write".
+        if (!allows("contents", "write") || !allows("pull_requests", "write")) return denied();
+        if (!pull) return json(404, { message: "Not Found" });
+        if (pull.state !== "open" || !head || !base) return json(405, { message: "Pull Request is not mergeable" });
+        if (body.sha && body.sha !== head.sha) return json(409, { message: "Head branch was modified. Review and try the merge again." });
+        if (pull.draft) return json(405, { message: "Pull Request is still a draft" });
+        if (pull.conflict || pull.refuse) return json(405, { message: "Pull Request is not mergeable" });
+        this.#merge(repo, pull);
+        pull.mergedWith = { method: body.merge_method ?? "merge", title: body.commit_title ?? null, message: body.commit_message ?? null };
+        return json(200, { merged: true, sha: base.sha, message: "Pull Request successfully merged" });
+      }
+    }
+
+    if (method === "GET" && (match = /^commits\/([^/]+)\/(check-runs|status)$/.exec(rest))) {
+      const reported = repo.checks.get(decodeURIComponent(match[1])) ?? { runs: [], statuses: { state: "pending", total: 0 } };
+      if (match[2] === "check-runs") {
+        if (!allows("checks", "read")) return denied();
+        const runs = reported.runs.map((run, index) => ({ id: index + 1, name: run.name, status: run.status ?? "completed", conclusion: run.conclusion ?? null, app: { slug: run.app ?? "github-actions" } }));
+        return json(200, { total_count: runs.length, check_runs: runs });
+      }
+      if (!allows("statuses", "read")) return denied();
+      // As documented: "pending if there are no statuses".
+      return json(200, { state: reported.statuses.total > 0 ? reported.statuses.state : "pending", total_count: reported.statuses.total, statuses: [] });
     }
 
     if (method === "POST" && (match = /^actions\/workflows\/([^/]+)\/dispatches$/.exec(rest))) {

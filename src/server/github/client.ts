@@ -39,6 +39,22 @@ export type RunJob = {
   steps: { name: string; conclusion: string | null }[];
 };
 
+export type Pull = {
+  number: number;
+  /** GitHub's global id, needed by its GraphQL API. */
+  nodeId: string;
+  state: "open" | "closed";
+  merged: boolean;
+  draft: boolean;
+  mergeable: boolean | null;
+  headSha: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+};
+
+export type PullFile = { path: string; status: string; additions: number; deletions: number; patch: string | null };
+
 export type Run = { id: number; status: string | null; conclusion: string | null; htmlUrl: string | null };
 
 function base64url(input: string | Buffer): string {
@@ -321,6 +337,97 @@ export function createGitHub(config: GitHubAppConfig, fetchImpl: typeof fetch = 
     /** Rewrites the description of a pull request we opened. */
     async updatePull(token: string, repo: RepoRef, number: number, change: { body: string }): Promise<void> {
       await call("update pull request", "PATCH", api(`${repoPath(repo)}/pulls/${number}`), { token, body: change });
+    },
+
+    /** A pull request as GitHub sees it now. `mergeable` is null while GitHub is still working it out. */
+    async getPull(token: string, repo: RepoRef, number: number): Promise<Pull | null> {
+      const { status, json } = await call("pull request", "GET", api(`${repoPath(repo)}/pulls/${number}`), { token, allow: [404] });
+      if (status === 404 || !isObject(json)) return null;
+      const head = isObject(json.head) ? str(json.head.sha) : null;
+      const nodeId = str(json.node_id);
+      if (!head || !nodeId) return null;
+      return {
+        number,
+        nodeId,
+        state: str(json.state) === "open" ? "open" : "closed",
+        merged: json.merged === true,
+        draft: json.draft === true,
+        mergeable: typeof json.mergeable === "boolean" ? json.mergeable : null,
+        headSha: head,
+        additions: num(json.additions) ?? 0,
+        deletions: num(json.deletions) ?? 0,
+        changedFiles: num(json.changed_files) ?? 0,
+      };
+    },
+
+    /** The files a pull request changes, with their patches. At most `maxPages` × 100 files are read. */
+    async listPullFiles(token: string, repo: RepoRef, number: number, maxPages = 3): Promise<PullFile[]> {
+      const files: PullFile[] = [];
+      for (let page = 1; page <= maxPages; page += 1) {
+        const { json } = await call("pull request files", "GET", api(`${repoPath(repo)}/pulls/${number}/files?per_page=100&page=${page}`), { token });
+        const items = Array.isArray(json) ? json.filter(isObject) : [];
+        for (const item of items) {
+          const path = str(item.filename);
+          if (!path) continue;
+          files.push({ path, status: str(item.status) ?? "modified", additions: num(item.additions) ?? 0, deletions: num(item.deletions) ?? 0, patch: str(item.patch) });
+        }
+        if (items.length < 100) break;
+      }
+      return files;
+    },
+
+    /** The check runs of a commit (the latest of each). */
+    async listCheckRuns(token: string, repo: RepoRef, sha: string): Promise<{ name: string; status: string | null; conclusion: string | null; app: string | null }[]> {
+      const runs = await pages("check runs", `${repoPath(repo)}/commits/${encodeURIComponent(sha)}/check-runs?filter=latest`, token, "check_runs");
+      return runs.map((run) => ({ name: str(run.name) ?? "", status: str(run.status), conclusion: str(run.conclusion), app: isObject(run.app) ? str(run.app.slug) : null }));
+    },
+
+    /** The combined commit status. GitHub answers `pending` when there is no status at all: `total` tells the two apart. */
+    async combinedStatus(token: string, repo: RepoRef, sha: string): Promise<{ state: string | null; total: number }> {
+      const { json } = await call("commit status", "GET", api(`${repoPath(repo)}/commits/${encodeURIComponent(sha)}/status`), { token });
+      return isObject(json) ? { state: str(json.state), total: num(json.total_count) ?? 0 } : { state: null, total: 0 };
+    },
+
+    /**
+     * Takes a pull request out of draft. GitHub offers this through its
+     * GraphQL API only (`markPullRequestReadyForReview`). False when refused.
+     */
+    async markPullReady(token: string, nodeId: string): Promise<boolean> {
+      const { status, json } = await call("mark ready for review", "POST", api("/graphql"), {
+        token,
+        body: {
+          query: "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }",
+          variables: { id: nodeId },
+        },
+        allow: [401, 403, 404, 422],
+      });
+      return status === 200 && isObject(json) && !Array.isArray(json.errors) && isObject(json.data);
+    },
+
+    /**
+     * Merges a pull request, only if its head is still `sha`: the commit that
+     * was checked and tested. 405: GitHub will not merge it (conflict, a rule
+     * of the repository, still a draft). 409: the head moved.
+     */
+    async mergePull(
+      token: string,
+      repo: RepoRef,
+      number: number,
+      merge: { sha: string; method: "squash" | "merge" | "rebase"; title: string; message: string },
+    ): Promise<"merged" | "refused" | "headMoved"> {
+      const { status, json } = await call("merge pull request", "PUT", api(`${repoPath(repo)}/pulls/${number}/merge`), {
+        token,
+        body: { sha: merge.sha, merge_method: merge.method, ...(merge.method === "rebase" ? {} : { commit_title: merge.title, commit_message: merge.message }) },
+        allow: [403, 404, 405, 409, 422],
+      });
+      if (status === 409) return "headMoved";
+      if (status !== 200) return "refused";
+      return isObject(json) && json.merged === true ? "merged" : "refused";
+    },
+
+    /** Closes a pull request without merging it. Closing one that is already closed changes nothing. */
+    async closePull(token: string, repo: RepoRef, number: number): Promise<void> {
+      await call("close pull request", "PATCH", api(`${repoPath(repo)}/pulls/${number}`), { token, body: { state: "closed" }, allow: [404, 422] });
     },
 
     /** Starts a workflow. `null` when the workflow file is not on the default branch yet. */

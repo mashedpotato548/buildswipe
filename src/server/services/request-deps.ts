@@ -1,4 +1,5 @@
 import "server-only";
+import { getDiffSummarizer } from "../ai/diff-summarizer";
 import { getSpecWriter } from "../ai/spec-writer";
 import { appSecret, appUrl } from "../env";
 import { getGitHub } from "../github";
@@ -15,6 +16,7 @@ export function requestDeps(): RequestDeps {
     sandbox: getSandboxProvider(),
     storage: getStorage(),
     ai: getSpecWriter(),
+    summarizer: getDiffSummarizer(),
     push: getPushTransport(),
     appUrl: appUrl(),
   };

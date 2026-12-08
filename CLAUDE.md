@@ -85,7 +85,10 @@ src/proxy.ts             Clerk middleware (only when its keys exist)
 src/design/tokens.ts     design tokens — single source of truth
 src/app/globals.css      the same tokens as CSS variables + Tailwind theme
 src/components/ui/       small shared components (button, sheet, field, …)
-src/features/deck/       the Validator deck (swipe, merge rules, reducer)
+src/features/deck/       the Validator deck (swipe, merge rules, reducer);
+                         pure: risk.ts (risk level), checks.ts (CI state),
+                         summary.ts ("What changes" prompt and fallback);
+                         workspace-deck.tsx (real cards, polling, decisions)
 src/features/qa/         QA player; run.ts (pure rules of a QA run);
                          runner/ (driver.mjs: the browser tool server the QA
                          agent uses; finish.mjs: convert and upload; both are
@@ -116,13 +119,15 @@ src/server/              server only
   github/                GitHub client, webhook signature, manifest conversion
   sandbox/               SandboxProvider: E2B, and a local stand-in (tests)
   storage/               StorageProvider: Vercel Blob (private), local stand-in
-  ai/                    spec writer (Anthropic API, our key)
+  ai/                    spec writer, card summary from the diff (Anthropic
+                         API, our key)
   crypto.ts              seal/unseal (AES-256-GCM, bound to a context)
   run-http.ts            runRoute(): callbacks from our workflow runs
   services/              orgs, members, invitations, push, notify, audit,
                          repos, github-connect, github-webhooks, claude-links,
                          preview-config, previews, workflow-jobs, requests,
-                         qa, attachments,
+                         qa, attachments, card-snapshot (what a card shows,
+                         read on GitHub), cards (the deck and the decisions),
                          request-deps (the real services a request needs)
   db/                    Drizzle schema and client
 drizzle/                 versioned SQL migrations
@@ -204,7 +209,9 @@ docs/                    brief, decisions, journal, accounts, later ideas
 
 - A request changes status only through `next()` in
   `src/features/requests/machine.ts`, written with a compare-and-set on the
-  current status. Nothing but a Validator's decision leads to `merged`.
+  current status. Two events lead to `merged` (`MERGING_EVENTS`): a
+  Validator's decision in BuildSwipe, or GitHub reporting that a person merged
+  the pull request there. Nothing we run ever merges on its own.
 - No GitHub token is ever given to a workflow run. The run token is readable
   by the coding agent's job: a route behind `runRoute` must never return a
   credential nor trust what the run says about the code.
@@ -238,6 +245,23 @@ docs/                    brief, decisions, journal, accounts, later ideas
 - Attachments: images only, while the sheet is `spec_ready`; confirmed only
   after `head` on the storage; the build job gets fresh 10-minute links from
   `runTask`, never stored in the job nor sent to GitHub.
+
+## Deck rules — enforced by tests
+
+- A card shows what our server read on GitHub with a read-only token
+  (`refreshCard`), never what a run or an agent said. "What changes" is
+  written once per commit by `DiffSummarizer` (diff inside `<data>`), with
+  counted facts as the fallback: a card never waits for the AI.
+- Risk (`assessRisk`) and CI state (`combineChecks`) are fixed rules, no AI.
+- Only `decideCard` merges, rejects or asks for changes: `deck.decide`
+  checked on the server, GitHub read again just before, merge rules applied
+  there (`mergeBlockers`), merge sent with the tested commit's `sha`.
+- A decision carries a device-made id and the request's round: the same id is
+  carried out once (`decisions` table), and never lands on a newer round.
+- A card id is `<request id>:<round>`. The workspace deck shows real cards
+  only; sample cards live on `/sample`.
+- Commit title and message of a merge come from the confirmed sheet and our
+  own words, never from the agent.
 
 ## Design rules (brief §5.2) — enforced by tests
 

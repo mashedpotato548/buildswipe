@@ -1,5 +1,5 @@
-// A stand-in for Anthropic's Messages API, for tests. It answers the one call
-// our application makes (the request-sheet writer) with a sheet derived from
+// A stand-in for Anthropic's Messages API, for tests. It answers the two calls
+// our application makes (the request-sheet writer and the card summary) from
 // the data it was sent, and keeps what it received so tests can check that
 // instructions and data travelled separately.
 import { createServer } from "node:http";
@@ -29,9 +29,21 @@ export function sheetFor(data) {
   };
 }
 
+/** What the stand-in "model" writes on a card from a diff: one line per file, three at most. */
+export function summaryFor(data) {
+  const files = Array.isArray(data?.files) ? data.files : [];
+  return { changes: files.slice(0, 3).map((file) => `${file.status === "added" ? "Adds" : file.status === "removed" ? "Removes" : "Changes"} ${file.path}`) };
+}
+
 /** The HTTP answer for one request body: [status, json]. */
 export function answerFor(body) {
   const data = readData(body);
+  // The other call our application makes: "What changes" on a card, from the diff.
+  if (Array.isArray(data?.files)) {
+    const base = { id: "msg_fake", type: "message", role: "assistant", model: body?.model ?? "fake", stop_sequence: null, usage: { input_tokens: 10, output_tokens: 10 } };
+    if (/SUMMARY-DOWN/.test(String(data.title ?? ""))) return [529, { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }];
+    return [200, { ...base, content: [{ type: "text", text: JSON.stringify(summaryFor(data)) }], stop_reason: "end_turn" }];
+  }
   const request = String(data?.request ?? "");
   if (/AI-DOWN/.test(request)) return [529, { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }];
   const base = { id: "msg_fake", type: "message", role: "assistant", model: body?.model ?? "fake", stop_sequence: null, usage: { input_tokens: 10, output_tokens: 10 } };

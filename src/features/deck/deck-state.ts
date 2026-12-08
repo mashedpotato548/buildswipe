@@ -45,6 +45,8 @@ export type Snooze = {
 
 export type DeckNotice =
   | { kind: "blocked"; cardId: string; blockers: MergeBlocker[] }
+  /** Someone else decided first, or the request went back to the agent: there is nothing left to decide. */
+  | { kind: "gone"; cardId: string }
   | { kind: "error"; cardId: string; cause: "network" | "server" };
 
 export type DeckState = {
@@ -73,6 +75,10 @@ export type DeckEvent =
   | { type: "sending"; ids: string[] }
   | { type: "sent"; id: string }
   | { type: "failed"; id: string; cause: "network" | "server" }
+  /** The server re-applied the merge rules and said no: the card comes back with the reasons. */
+  | { type: "refused"; id: string; blockers: MergeBlocker[] }
+  /** The server says this card no longer waits for a decision. */
+  | { type: "gone"; id: string }
   | { type: "dismissNotice" }
   | { type: "wakeSnoozed" }
   | { type: "syncCards"; cards: DeckCard[] }
@@ -88,6 +94,7 @@ export function cardSignature(card: DeckCard): string {
   return JSON.stringify([
     card.checks,
     card.hasConflict,
+    card.headMoved ?? false,
     card.additions,
     card.deletions,
     card.files.length,
@@ -284,6 +291,27 @@ export function deckReducer(state: DeckState, event: DeckEvent): DeckState {
       };
     }
 
+    case "refused": {
+      const decision = state.pending.find((p) => p.id === event.id);
+      if (!decision) return state;
+      return {
+        ...state,
+        pending: state.pending.filter((p) => p.id !== event.id),
+        notice: { kind: "blocked", cardId: decision.cardId, blockers: event.blockers },
+      };
+    }
+
+    case "gone": {
+      const decision = state.pending.find((p) => p.id === event.id);
+      if (!decision) return state;
+      return {
+        ...state,
+        pending: state.pending.filter((p) => p.id !== event.id),
+        done: { ...state.done, [decision.cardId]: decision.action },
+        notice: { kind: "gone", cardId: decision.cardId },
+      };
+    }
+
     case "dismissNotice":
       return state.notice ? { ...state, notice: null } : state;
 
@@ -300,6 +328,8 @@ export function deckReducer(state: DeckState, event: DeckEvent): DeckState {
           const card = byId.get(s.cardId);
           return card !== undefined && cardSignature(card) === s.signature;
         }),
+        // A decision on a card that is no longer listed has nothing left to act on.
+        pending: state.pending.filter((p) => p.status === "sending" || byId.has(p.cardId)),
       };
     }
 
