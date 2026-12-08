@@ -62,6 +62,8 @@ export type DeckCard = {
   githubUrl: string;
   /** A workspace's card: the request behind it, and which of its rounds this card shows. */
   request?: { id: string; round: number };
+  /** A sample card shown among a workspace's cards (demo mode, PROMPT_MVP §6.13): says so on its face. */
+  demo?: boolean;
 };
 
 /** The three decisions a Validator can take on a card. */

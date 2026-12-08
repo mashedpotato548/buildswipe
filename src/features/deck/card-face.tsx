@@ -54,6 +54,14 @@ export function CardFace({
           {card.title}
         </h2>
         <p className="truncate text-small text-muted">
+          {card.demo ? (
+            <>
+              <span className="font-semibold text-text" data-testid="card-sample">
+                {m.card.sample}
+              </span>
+              <Dot />
+            </>
+          ) : null}
           {card.requester}
           <Dot />
           <span className="font-mono">{card.repo}</span>

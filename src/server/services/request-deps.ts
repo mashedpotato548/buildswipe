@@ -1,6 +1,7 @@
 import "server-only";
 import { getDiffSummarizer } from "../ai/diff-summarizer";
 import { getSpecWriter } from "../ai/spec-writer";
+import { getEmailSender } from "../email";
 import { appSecret, appUrl } from "../env";
 import { getGitHub } from "../github";
 import { getPushTransport } from "../push-transport";
@@ -18,6 +19,7 @@ export function requestDeps(): RequestDeps {
     ai: getSpecWriter(),
     summarizer: getDiffSummarizer(),
     push: getPushTransport(),
+    email: getEmailSender(),
     appUrl: appUrl(),
   };
 }

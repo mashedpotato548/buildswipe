@@ -4,6 +4,7 @@ import { workflowState } from "@/features/github/checklist";
 import { branchName, isRequestBranch, stagedBranch } from "@/features/requests/branch";
 import { isRequestState, next, requesterStage, type RequestEvent, type RequesterStage, type RequestState } from "@/features/requests/machine";
 import { effectivePatterns, isRepoPath, protectedHits } from "@/features/requests/protected";
+import { diffLimitOf } from "@/features/repos/settings";
 import { commitMessage, parseReport, pullBody, pullTitle, type AgentReport } from "@/features/requests/pull-body";
 import { answersSchema, blankSpec, cleanText, parseSpec, SPEC_LIMITS, type Answer, type Spec } from "@/features/requests/spec";
 import { ATTACHMENT_LIMITS } from "@/features/requests/attachments";
@@ -22,7 +23,8 @@ import { requirePermission, type Scope } from "../tenant";
 import { attachmentLinks, attachmentsForBuild, confirmAttachment, prepareAttachment, removeAttachment, storedAttachments, type AttachmentLink } from "./attachments";
 import { recordAudit } from "./audit";
 import { refreshCard } from "./card-snapshot";
-import { notifyReviewers, notifyUser } from "./notify";
+import type { EmailSender } from "../email";
+import { notifyReviewers, notifyUser, type Channels } from "./notify";
 import { advancePreview, previewPossible, previewView, requestPreview, startRequestPreview, type PreviewView } from "./previews";
 import type { PushTransport } from "./push";
 import { failQaRun, latestQa, qaMedia, qaOutcomes, qaView, startQaRun, storeQaReport, type QaMedia, type QaRun, type QaView } from "./qa";
@@ -49,6 +51,8 @@ export type RequestDeps = {
   /** Writes "What changes" on a card from the real diff. Without it, the card shows facts counted from the diff. */
   summarizer: DiffSummarizer | null;
   push: PushTransport | null;
+  /** E-mail as a complement to push, when it is configured. */
+  email?: EmailSender | null;
   appUrl: string | null;
 };
 
@@ -59,9 +63,15 @@ export type RequestFailure =
   | NonNullable<JobView["failure"]>
   | "protectedPaths" // the agent changed files it must not touch
   | "tooManyFiles"
+  | "tooLarge" // more changed lines than the repository's settings allow
   | "previewFailed" // the application did not start in the sandbox
   | "previewLimit" // no sandbox was free
   | "repoGone"; // the repository was disconnected
+
+/** How this deployment reaches people. */
+export function channels(deps: RequestDeps): Channels {
+  return { push: deps.push, email: deps.email ?? null, appUrl: deps.appUrl ?? undefined };
+}
 
 const PREVIEW_FAILURES: readonly string[] = ["previewFailed", "previewLimit"];
 
@@ -396,7 +406,7 @@ async function beginPreview(db: Db, deps: RequestDeps, row: RequestRow, actorId:
 async function becameReady(db: Db, deps: RequestDeps, row: RequestRow, now: Date, qaFailed = false): Promise<void> {
   if (!row.requesterId) return;
   const kind = qaFailed ? "request.qaFailed" : "request.ready";
-  await notifyUser(db, deps.push, { userId: row.requesterId, orgId: row.orgId, event: { kind, requestId: row.id, title: specOf(row)?.title ?? `Request #${row.number}`, round: row.round } }, now);
+  await notifyUser(db, channels(deps), { userId: row.requesterId, orgId: row.orgId, event: { kind, requestId: row.id, title: specOf(row)?.title ?? `Request #${row.number}`, round: row.round } }, now);
 }
 
 /** Moves a request whose work happens elsewhere (GitHub Actions, a sandbox) as far as the facts allow. Safe to call at every look. */
@@ -592,7 +602,8 @@ export async function sendToValidator(db: Db, deps: RequestDeps, scope: Scope, r
   await recordAudit(db, { orgId: scope.orgId, actorId: scope.userId, action: "request.sent", detail: { request: row.number } });
   // The card is prepared before the Validators are told, so it is complete when they open it. Never blocks the send.
   await prepareCard(db, deps, moved, now).catch(() => {});
-  await notifyReviewers(db, deps.push, { orgId: row.orgId, event: { kind: "card.new", cardId: row.id, title: specOf(row)?.title ?? `Request #${row.number}`, round: row.round } }, now);
+  const [repo] = await db.select({ validatorIds: repos.validatorIds }).from(repos).where(eq(repos.id, row.repoId)).limit(1);
+  await notifyReviewers(db, channels(deps), { orgId: row.orgId, only: repo?.validatorIds ?? null, event: { kind: "card.new", cardId: row.id, title: specOf(row)?.title ?? `Request #${row.number}`, round: row.round } }, now);
   return toView(db, deps, scope, moved);
 }
 
@@ -731,6 +742,8 @@ export async function markPushed(db: Db, deps: RequestDeps, jobId: string, now =
   if (!diff.complete) return refuse("tooManyFiles");
   const refusal = refusalOf(diff.files, repo);
   if (refusal) return refuse(refusal.failure, refusal.detail);
+  // The size the Admin allows for one request (PROMPT_MVP §6.10), counted by GitHub, not by the run.
+  if (diff.lines > diffLimitOf(repo.maxDiffLines)) return refuse("tooLarge");
 
   if (pushed) {
     // The request's branch only ever moves forward, and only to a commit we have just checked.

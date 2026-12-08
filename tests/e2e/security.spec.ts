@@ -20,12 +20,14 @@ async function twoCompanies(request: APIRequestContext) {
 }
 
 const as = (who: Person) => ({ headers: cookieHeader(who) });
+/** A well-formed set of repository rules (PROMPT_MVP §6.10). */
+const RULES = { protectedPaths: [".github/**"], maxDiffLines: 500, mergeMethod: "squash", qaEnabled: true, qaNotes: "", validatorIds: null };
 
 test.describe("isolation between companies (PROMPT_MVP §7)", () => {
   test("another company's pages answer as if they did not exist", async ({ page, context, request, baseURL }) => {
     const { alice, acme, globex } = await twoCompanies(request);
     await signIn(context, alice, baseURL!);
-    for (const section of ["", "/deck", "/team", "/settings", "/requests"]) {
+    for (const section of ["", "/deck", "/team", "/settings", "/requests", "/audit"]) {
       await page.goto(`/w/${globex}${section}`);
       await expect(page.getByTestId("not-found"), section).toBeVisible();
       await expect(page.getByTestId("workspace-name")).toHaveCount(0);
@@ -89,6 +91,11 @@ test.describe("isolation between companies (PROMPT_MVP §7)", () => {
         // The Validators' deck and its decisions (with real cards: tests/unit/server/cards.test.ts).
         request.get(`/api/w/${slug}/cards`, as(alice)),
         request.post(`/api/w/${slug}/cards/${id}/decision`, { data: { id: "decision-0001", action: "merge", round: 0 }, ...as(alice) }),
+        // Step 8: the audit log, its export, demo data and a repository's rules.
+        request.get(`/api/w/${slug}/audit`, as(alice)),
+        request.get(`/api/w/${slug}/audit/export`, as(alice)),
+        request.post(`/api/w/${slug}/demo`, { data: { on: true }, ...as(alice) }),
+        request.patch(`/api/w/${slug}/repos/${id}`, { data: RULES, ...as(alice) }),
       ];
       for (const response of await Promise.all(attempts)) {
         expect(response.status(), response.url()).toBe(404);
@@ -136,12 +143,57 @@ test.describe("permissions are decided by the server", () => {
     // The reviewers get their (empty) deck; a card that does not exist is "not found".
     for (const reviewer of [admin, validator]) {
       const cards = await request.get(`/api/w/${slug}/cards`, as(reviewer));
-      expect(await cards.json()).toEqual({ ok: true, cards: [] });
+      expect(await cards.json()).toEqual({ ok: true, cards: [], demo: null });
       expect((await request.post(`/api/w/${slug}/cards/${id}/decision`, { data: decision, ...as(reviewer) })).status()).toBe(404);
     }
     // A decision must say which round of the request it is about, and nothing else.
     expect((await request.post(`/api/w/${slug}/cards/${id}/decision`, { data: { id: "decision-0001", action: "merge" }, ...as(admin) })).status()).toBe(400);
     expect((await request.post(`/api/w/${slug}/cards/${id}/decision`, { data: { ...decision, sha: "abc" }, ...as(admin) })).status()).toBe(400);
+  });
+
+  test("the audit log is for Admins and Validators; demo data and a repository's rules are for Admins", async ({ request }) => {
+    const admin = person("admin");
+    const slug = await createWorkspaceByApi(request, admin, "Pied Piper");
+    const requester = person("requester");
+    await acceptByApi(request, requester, await inviteByApi(request, admin, slug, requester.email, "requester"));
+    const validator = person("validator");
+    await acceptByApi(request, validator, await inviteByApi(request, admin, slug, validator.email, "validator"));
+    const id = "00000000-0000-4000-8000-000000000000";
+
+    // A Requester reads no log and downloads no export.
+    expect((await request.get(`/api/w/${slug}/audit`, as(requester))).status()).toBe(403);
+    const refused = await request.get(`/api/w/${slug}/audit/export`, as(requester));
+    expect(refused.status()).toBe(403);
+    expect(await refused.json()).toEqual({ error: "forbidden" });
+    for (const reader of [admin, validator]) {
+      const page = (await (await request.get(`/api/w/${slug}/audit`, as(reader))).json()) as { ok: boolean; entries: { action: string }[]; next: string | null };
+      expect(page.ok).toBe(true);
+      expect(page.entries.map((entry) => entry.action)).toContain("workspace.created");
+      const file = await request.get(`/api/w/${slug}/audit/export`, as(reader));
+      expect(file.status()).toBe(200);
+      expect(file.headers()["content-type"]).toBe("text/csv; charset=utf-8");
+      expect(file.headers()["content-disposition"]).toBe(`attachment; filename="buildswipe-audit-${slug}.csv"`);
+      expect(file.headers()["cache-control"]).toBe("no-store");
+      expect(await file.text()).toContain("\"Created the workspace\"");
+    }
+    // A cursor that is not ours is refused, never run.
+    expect((await request.get(`/api/w/${slug}/audit?before=${encodeURIComponent("' or 1=1 --")}`, as(admin))).status()).toBe(400);
+    // The log has no route that writes: it cannot be edited or emptied.
+    for (const method of ["post", "put", "patch", "delete"] as const) {
+      expect((await request[method](`/api/w/${slug}/audit`, { data: {}, ...as(admin) })).status(), method).toBe(405);
+    }
+
+    // Demo data and rules: Admin only, whatever is sent.
+    for (const member of [requester, validator]) {
+      expect((await request.post(`/api/w/${slug}/demo`, { data: { on: true }, ...as(member) })).status()).toBe(403);
+      expect((await request.patch(`/api/w/${slug}/repos/${id}`, { data: RULES, ...as(member) })).status()).toBe(403);
+    }
+    expect((await (await request.get(`/api/w/${slug}/cards`, as(validator))).json()) as { demo: number | null }).toMatchObject({ demo: null });
+    // The Admin: an unknown repository is "not found"; a rule that is not in the list is refused.
+    expect((await request.patch(`/api/w/${slug}/repos/${id}`, { data: RULES, ...as(admin) })).status()).toBe(404);
+    expect((await request.patch(`/api/w/${slug}/repos/${id}`, { data: { ...RULES, mergeMethod: "force" }, ...as(admin) })).status()).toBe(400);
+    expect((await request.patch(`/api/w/${slug}/repos/${id}`, { data: { ...RULES, autoMerge: true }, ...as(admin) })).status()).toBe(400);
+    expect((await request.post(`/api/w/${slug}/demo`, { data: { on: "yes" }, ...as(admin) })).status()).toBe(400);
   });
 
   test("nothing works without signing in", async ({ request }) => {
@@ -178,6 +230,10 @@ test.describe("permissions are decided by the server", () => {
       request.post("/api/w/acme/requests/00000000-0000-4000-8000-000000000000/attachments", { data: { name: "a.png", contentType: "image/png", size: 10 } }),
       request.post("/api/w/acme/requests/00000000-0000-4000-8000-000000000000/attachments/00000000-0000-4000-8000-000000000000"),
       request.delete("/api/w/acme/requests/00000000-0000-4000-8000-000000000000/attachments/00000000-0000-4000-8000-000000000000"),
+      request.get("/api/w/acme/audit"),
+      request.get("/api/w/acme/audit/export"),
+      request.post("/api/w/acme/demo", { data: { on: true } }),
+      request.patch("/api/w/acme/repos/00000000-0000-4000-8000-000000000000", { data: RULES }),
       request.get("/api/w/acme/cards"),
       request.post("/api/w/acme/cards/00000000-0000-4000-8000-000000000000/decision", { data: { id: "decision-0001", action: "merge", round: 0 } }),
       // The doors of our workflow files: a run token, or nothing.
@@ -281,6 +337,8 @@ test.describe("no Claude credential passes through the app (PROMPT_MVP §5.1, §
       ["post", `/api/w/${slug}/requests/${id}/attachments/${id}`],
       ["delete", `/api/w/${slug}/requests/${id}/attachments/${id}`],
       ["post", `/api/w/${slug}/cards/${id}/decision`],
+      ["patch", `/api/w/${slug}/repos/${id}`],
+      ["post", `/api/w/${slug}/demo`],
     ];
     for (const [method, path] of targets) {
       // In a field the route knows, and hidden deep in one it does not.

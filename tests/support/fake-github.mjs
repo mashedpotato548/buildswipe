@@ -598,6 +598,22 @@ export class FakeGitHub {
       return json(200, { ref: `refs/heads/${name}`, object: { sha: body.sha } });
     }
 
+    if (method === "GET" && (match = /^git\/trees\/([^/?]+)$/.exec(rest))) {
+      if (!allows("contents", "read")) return denied();
+      // A branch name or a commit id, as GitHub accepts.
+      const ref = decodeURIComponent(match[1]);
+      const files = repo.branches.get(ref)?.files ?? repo.commits.get(ref)?.files;
+      if (!files) return json(404, { message: "Not Found" });
+      // Like GitHub with `recursive`: every folder ("tree") and every file ("blob"), by path.
+      const folders = new Set();
+      for (const path of files.keys()) {
+        const parts = path.split("/");
+        for (let depth = 1; depth < parts.length; depth += 1) folders.add(parts.slice(0, depth).join("/"));
+      }
+      const tree = [...[...folders].map((path) => ({ path, type: "tree" })), ...[...files.keys()].map((path) => ({ path, type: "blob" }))];
+      return json(200, { sha: ref, tree, truncated: false });
+    }
+
     if (method === "GET" && (match = /^compare\/(.+)\.\.\.(.+)$/.exec(rest))) {
       if (!allows("contents", "read")) return denied();
       const base = repo.branches.get(decodeURIComponent(match[1]));
@@ -605,7 +621,7 @@ export class FakeGitHub {
       if (!base || !head) return json(404, { message: "Not Found" });
       // What `head` changed since it left `base`: compared with their common ancestor, as a pull request is.
       const { files: changed, mergeBase } = this.#changes(repo, base, head);
-      const files = changed.map((file) => ({ filename: file.filename, status: file.status }));
+      const files = changed.map((file) => ({ filename: file.filename, status: file.status, additions: file.additions, deletions: file.deletions, changes: file.changes }));
       let ahead = 0;
       for (let at = head.sha; at && at !== mergeBase; at = repo.commits.get(at)?.parent ?? null) ahead += 1;
       let behind = 0;

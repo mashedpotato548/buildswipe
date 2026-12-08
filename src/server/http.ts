@@ -13,7 +13,7 @@ type Handler<Body, Params> = (context: {
   db: Db;
   body: Body;
   params: Params;
-}) => Promise<Record<string, unknown> | void>;
+}) => Promise<Record<string, unknown> | Response | void>;
 
 /**
  * Every state-changing route is built with this, so none can forget a step:
@@ -50,6 +50,8 @@ export function route<Body = Record<string, never>, Params = Record<string, neve
         body,
         params: await segment.params,
       });
+      // A file to download (the audit export) is the handler's own response; everything else is JSON.
+      if (result instanceof Response) return result;
       return Response.json({ ok: true, ...result });
     } catch (error) {
       return toResponse(error);

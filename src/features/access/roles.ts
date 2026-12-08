@@ -13,12 +13,13 @@ export const PERMISSIONS = [
   "deck.decide", // merge, reject, request changes
   "request.create",
   "workspace.configure", // GitHub, preview, repository settings, demo data
+  "audit.view", // the audit log and its export
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 const GRANTS: Record<Role, readonly Permission[]> = {
   admin: PERMISSIONS,
-  validator: ["team.view", "deck.view", "deck.decide"],
+  validator: ["team.view", "deck.view", "deck.decide", "audit.view"],
   requester: ["team.view", "request.create"],
 };
 

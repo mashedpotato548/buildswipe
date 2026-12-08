@@ -50,6 +50,8 @@ Vous avez choisi de tout faire à la fin. Le moment venu, je vous donnerai ces �
 | 11 | Créer le compte E2B, me confier la clé par formulaire pour fabriquer le gabarit, la poser dans Vercel | 11 | 10 min | à faire |
 | 12 | Créer le compte Anthropic Console, acheter 5 $ de crédit, poser la clé | 12 | 5 min | à faire (étape 5) |
 | 13 | Créer le magasin de fichiers **privé** (Vercel Blob), le relier au projet, redéployer, mettre à jour les workflows du dépôt de démonstration | 14 | 5 min | à faire (étape 6) |
+| 14 | Faire le parcours complet sur le dépôt de démonstration, depuis votre téléphone (liste de contrôle : `docs/JOURNAL.md`, session 8) | — | 30 min | à faire |
+| 15 | Facultatif : Resend, pour recevoir aussi les notifications par e-mail (demande un nom de domaine) | 13 | 15 min | facultatif |
 
 Les libellés des boutons de GitHub, Neon, Clerk et Vercel sont repris de leurs documentations ; je ne les ai pas cliqués moi-même.
 
@@ -186,11 +188,18 @@ Les libellés d'E2B ne sont pas vérifiés : leur site n'est pas lisible depuis 
 
 Cette clé sert à **notre** application (rédiger les fiches). Elle n'a rien à voir avec votre abonnement Claude, qui reste dans GitHub. Sans cette clé, tout fonctionne quand même : la fiche se remplit à la main. Les libellés de la console Anthropic ne sont pas vérifiés depuis mes sessions.
 
-## 13. Resend — facultatif
+## 13. Resend — facultatif (e-mails en plus des notifications)
 
-Pas nécessaire pour l'instant : les invitations partent par Clerk. Resend demandera un nom de domaine.
+Pas nécessaire : sans Resend, tout fonctionne avec les notifications du téléphone. Les invitations partent par Clerk. Avec Resend, chaque notification est aussi envoyée par e-mail. **Resend demande un nom de domaine à vous** (pour l'adresse d'expédition) : sans domaine, passez cette section.
 
 1. Ouvrez <https://resend.com/signup>. Offre **Free**.
+2. Dans **Domains**, ajoutez votre nom de domaine et suivez les instructions de vérification (des lignes à copier chez le vendeur du domaine).
+3. Dans **API Keys**, créez une clé. Copiez-la.
+4. Dans Vercel, ajoutez-la sous le nom `RESEND_API_KEY` (comme les autres clés, section 6).
+5. Toujours dans Vercel, ajoutez `EMAIL_FROM` avec la valeur `BuildSwipe <notifications@votre-domaine>` (remplacez par votre domaine vérifié).
+6. Redéployez (section 6).
+
+Je n'ai pas pu lire le site de Resend depuis mes sessions : les libellés et les limites de l'offre gratuite sont à vérifier sur place. L'envoi réel n'a pas été essayé.
 
 ## 14. Vercel Blob, le rangement des vidéos — pour l'étape 6 (5 minutes)
 

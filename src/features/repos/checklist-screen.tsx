@@ -246,6 +246,18 @@ export function ChecklistScreen({
       </Rows>
       <p className="text-small text-muted">{t.refreshed}</p>
 
+      <Rows>
+        <li className="flex items-center gap-1.5 p-1.5">
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">{m.repoSettings.open}</p>
+            <p className="text-small text-muted">{m.repoSettings.openBody}</p>
+          </div>
+          <Link href={`/w/${slug}/repos/${status.id}/rules`} className={buttonClass("secondary", "sm")} data-testid="open-rules">
+            {m.settings.workspace.open}
+          </Link>
+        </li>
+      </Rows>
+
       <div className="flex flex-wrap gap-1">
         <LinkButton href={repoUrl} target="_blank" rel="noreferrer" size="sm">
           GitHub

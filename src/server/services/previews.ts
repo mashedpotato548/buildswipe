@@ -462,12 +462,13 @@ export async function requestPreview(db: DbOrTx, requestId: string): Promise<Pre
 }
 
 /** Ends the previews of a request: a new commit arrived, or the request was merged or rejected. */
-export async function stopRequestPreviews(db: DbOrTx, sandbox: SandboxProvider | null, requestId: string, now = new Date()): Promise<void> {
+export async function stopRequestPreviews(db: DbOrTx, sandbox: SandboxProvider | null, requestId: string, now = new Date()): Promise<number> {
   const live = await db
     .select()
     .from(previews)
     .where(and(eq(previews.requestId, requestId), inArray(previews.status, [...ACTIVE])));
   for (const preview of live) await stop(db, sandbox, preview, now);
+  return live.length;
 }
 
 /** A preview as the screens show it. `withLogs` is for the people who may read logs (PROMPT_MVP §6.6: the CTO). */

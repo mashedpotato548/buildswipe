@@ -161,6 +161,24 @@ Chaque choix fait sans vous demander est noté ici, avec sa raison. Les faits ti
 | 109 | **Notifications** : « QA failed » remplace « Ready to review » quand un test filmé a échoué ; « Changes requested » est ajoutée pour le Requester quand le Validator demande des changements (le brief ne la cite pas, mais sans elle le Requester ne saurait pas que sa demande est repartie). Toujours une seule notification par changement d'état. | Brief §6.11. |
 | 110 | **Le deck d'un espace ne montre plus que de vraies cartes.** Les cartes d'exemple restent sur la page publique `/sample` ; le bouton « Load demo data » arrive à l'étape 8. Les liens vers les vidéos de QA d'une carte ne sont demandés qu'à l'ouverture du lecteur (ils vivent quelques minutes). | Un Validator ne doit jamais confondre une carte d'exemple et une vraie. |
 
+## 1 nonies. Choix techniques de l'étape 8
+
+| # | Choix | Pourquoi |
+|---|---|---|
+| 111 | **Réglages par dépôt sur une page « Rules »**, ouverte depuis la page du dépôt, réservée aux Admins : chemins protégés, taille maximale, méthode de fusion, Validators autorisés, QA filmée oui ou non, notes pour le testeur. Le serveur revérifie le rôle et chaque valeur. | Brief §6.10. |
+| 112 | **Chemins protégés** : un motif par ligne, préremplis avec nos valeurs par défaut. Trois chemins restent protégés quoi qu'on écrive (`.github/workflows/**`, `.git/**`, `.buildswipe/**`). | L'agent ne doit jamais pouvoir modifier ce qui le lance. |
+| 113 | **Dossiers « détectés »** : la page lit sur GitHub la liste des dossiers du dépôt (les noms seulement, aucun fichier ouvert) et propose ceux dont le nom évoque la connexion, le paiement ou les migrations (`authentication`, `login`, `oauth`, `checkout`, `stripe`, `migrate`…) et qui ne sont pas encore protégés. L'Admin les ajoute d'un toucher. Rien n'est ajouté tout seul. | Brief §6.10 : « dossiers d'authentification et de paiement détectés ». Une proposition plutôt qu'un ajout automatique : c'est l'Admin qui connaît son dépôt. |
+| 114 | **Taille maximale d'un changement : en lignes modifiées** (ajoutées + retirées), 2 000 par défaut, réglable de 50 à 20 000. Le nombre est compté par GitHub sur le commit, pas déclaré par l'exécution. Au-delà, rien n'est publié et le Requester lit pourquoi. La limite de 200 fichiers reste en plus. | Brief §6.10. Le nombre de lignes est ce qu'un relecteur ressent ; le compter chez GitHub évite de croire l'agent. |
+| 115 | **Validators autorisés** : par défaut tous les Validators et Admins de l'espace. Si l'Admin choisit une liste, seules ces personnes voient les cartes de ce dépôt, sont prévenues et décident. La liste ne peut nommer que des membres qui ont déjà le droit de décider : elle restreint, elle ne donne jamais de droit. Elle s'applique aussi aux Admins (un Admin peut toujours se rajouter). | Brief §6.10. Une liste qui donnerait le droit de fusionner à un Requester contournerait les rôles. |
+| 116 | **Journal d'audit** : page « Audit log » (depuis Settings), la plus récente d'abord, 50 lignes puis « Show older », heures en UTC. Lisible par les **Admins et les Validators**. Aucune route ne modifie ni ne supprime une ligne. | Brief §6.12. Le CTO est souvent Validator : il doit pouvoir lire qui a fusionné quoi. |
+| 117 | **Export CSV** : un fichier avec six colonnes (date UTC, qui, e-mail, action, demande, détails), 20 000 lignes au plus. Les cellules qu'un tableur exécuterait comme une formule (`=`, `+`, `-`, `@`) sont neutralisées. | Brief §6.12. Un nom ou une adresse e-mail commençant par `=` ne doit pas devenir une formule chez celui qui ouvre le fichier. |
+| 118 | **Le journal ne contient pas de texte libre** : seulement l'action, des numéros, des noms de dépôt, et pour un changement de réglages la liste des réglages modifiés (pas leur contenu). | Les notes et les demandes peuvent contenir des données du client ; le journal sort de l'application par l'export. |
+| 119 | **La destruction de la sandbox après une fusion ou un refus est écrite au journal** (« Stopped a preview »). | Définition de « terminé » (§10) : le journal contient chaque étape. |
+| 120 | **Mode démonstration** : le bouton « Load demo data » (Settings, Admin uniquement) ajoute au deck de l'espace les cinq cartes d'exemple avec leurs vraies vidéos de QA. Elles sont marquées « Sample ». Une décision sur une carte d'exemple reste sur l'appareil et ne touche aucun dépôt. « Reload » les fait revenir, « Remove demo data » les enlève pour tout le monde. | Brief §6.13. On ne crée pas de fausses demandes en base : rien à nettoyer, aucun risque de mélanger faux et vrai dans le journal ou sur GitHub. |
+| 121 | **E-mail en complément, seulement si Resend est configuré** (`RESEND_API_KEY` et `EMAIL_FROM`). Mêmes règles que la notification push : pas d'e-mail si les notifications sont coupées, pendant les heures calmes, ni deux fois pour le même changement ; une rafale de cartes donne un seul e-mail. Texte brut, lien vers notre site uniquement. Un e-mail qui échoue ne bloque rien. | Brief §6.11 et §5. Le texte brut évite qu'un titre de demande devienne du code dans un e-mail. |
+| 122 | **Les invitations restent envoyées par Clerk** (décision 20), pas par Resend. | Déjà en place et gratuit ; un second chemin d'envoi n'apporte rien au MVP. |
+| 123 | **Une route peut renvoyer un fichier** (l'export CSV) au lieu de JSON, toujours à travers `route()` : mêmes contrôles (connexion, origine, garde des identifiants). | Garder une seule porte d'entrée pour toutes les routes. |
+
 ## 2. Faits vérifiés pour les étapes suivantes
 
 ### Action GitHub `anthropics/claude-code-action` **[lu]**
@@ -220,6 +238,18 @@ Relu sur `code.claude.com/docs` le 7 décembre 2026 (action `anthropics/claude-c
 - **Webhooks** : `check_suite` demande la permission Checks en lecture (une App reçoit `completed`) ; `status` demande « Commit statuses » en lecture ; `pull_request` `closed` : « If merged is false … closed with unmerged commits. If merged is true … merged ».
 - **Sortir du brouillon** : seulement par GraphQL, `markPullRequestReadyForReview(input: {pullRequestId})` ; l'identifiant est le `node_id` de la pull request.
 - **Non vérifié en vrai** (à contrôler avec le vrai compte) : que ce dernier appel GraphQL est accepté avec un jeton d'installation limité à `pull_requests: write` ; le comportement exact quand une règle de protection de branche interdit la fusion (attendu : 405, que nous affichons « GitHub refused the merge »).
+
+### GitHub : liste des dossiers d'un dépôt **[lu]** (`docs.github.com`, 8 décembre 2026)
+
+- `GET /repos/{owner}/{repo}/git/trees/{sha}?recursive=1` renvoie tous les dossiers (`type: "tree"`) et fichiers (`type: "blob"`) avec leur chemin. Limite : 100 000 entrées et 7 Mo ; au-delà, `truncated: true` et la liste est incomplète. Permission : `contents` en lecture.
+- Nous ne lisons que les chemins des dossiers. Sur un très grand dépôt, la proposition de dossiers sensibles peut donc être incomplète.
+
+### Resend **[code]** — site de documentation non lisible depuis les sessions ; faits lus dans le kit officiel `resend` 6.43.0 (8 décembre 2026)
+
+- `new Resend(clé, { baseUrl })` ; `resend.emails.send({ from, to, subject, text }, { idempotencyKey, signal })` appelle `POST /emails` avec `Authorization: Bearer <clé>` et l'en-tête `Idempotency-Key`.
+- La réponse est `{ data, error }` : une erreur de Resend ne lève pas d'exception, elle arrive dans `error`.
+- L'adresse d'expédition doit appartenir à un domaine vérifié dans Resend (lu dans le fichier « readme » du kit).
+- **Non vérifié** : la durée pendant laquelle Resend retient une clé d'idempotence, les limites de l'offre gratuite, l'envoi réel.
 
 ### Claude Code : permissions et action **[lu]** (`code.claude.com`, dépôt `anthropics/claude-code-action`, 8 décembre 2026)
 
@@ -293,7 +323,7 @@ Relu dans le dépôt de l'action `anthropics/claude-code-action` (8 décembre 20
 | Anthropic (API, notre clé) | Texte de la demande, fiche en cours, réponses aux questions, nom du dépôt. **Depuis l'étape 7 : des extraits du diff de la pull request** (au plus 40 fichiers et 28 000 caractères), pour écrire le résumé de la carte. | Routage mondial, pas d'option Europe | [lu] |
 | E2B | Code du dépôt, valeurs de test et base de test, le temps de l'aperçu (détruit après 7 jours au plus) | États-Unis par défaut ; Europe (Belgique) sur l'offre Pro, via le support | [résumé], non vérifié |
 | Vercel Blob (magasin privé) | Vidéos des tests de QA et leur image d'aperçu (30 jours), images jointes aux demandes (365 jours). Ces fichiers peuvent montrer des données de test de l'application du client. | Région choisie à la création du magasin ; à relever lors de la création (viser Francfort) | [code], non vérifié en vrai |
-| Resend (option) | E-mails envoyés | Envoi possible depuis l'Irlande ; données de compte aux États-Unis | [résumé] |
+| Resend (option, seulement si la clé est posée) | Pour chaque notification envoyée aussi par e-mail : adresse e-mail du destinataire, titre de la notification (qui contient le titre de la demande), lien vers notre site | Envoi possible depuis l'Irlande ; données de compte aux États-Unis | [résumé], non vérifié |
 
 Plusieurs services sont hors du Maroc et hors d'Europe : le transfert de données personnelles à l'étranger est un sujet de la loi 09-08 à traiter avec un juriste avant le premier client. Cette liste est un inventaire, pas un avis juridique.
 

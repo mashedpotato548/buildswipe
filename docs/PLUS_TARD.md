@@ -10,7 +10,8 @@ Idées notées en chemin, hors périmètre du MVP. On n'y touche pas maintenant.
 - **Vitesse de lecture** (×1,5, ×2) dans le lecteur QA.
 - **Applications natives** iOS et Android (prévu par le brief, après le MVP).
 - **Rattrapage après les heures calmes** : envoyer au réveil un résumé des notifications retenues pendant la nuit (aujourd'hui elles ne sont pas renvoyées ; le badge reste juste).
-- **E-mails par Resend** (notifications et invitations à nos couleurs) : demande une clé et un nom de domaine.
+- **Invitations à nos couleurs par Resend** (elles partent par Clerk aujourd'hui) et e-mails de notification mis en forme. Les e-mails de notification en texte brut existent depuis l'étape 8.
+- **Réglage séparé « e-mail oui ou non »** par personne (aujourd'hui l'e-mail suit le réglage des notifications).
 - **Nom de domaine + instance Clerk « Production »** : nécessaire avant le premier vrai client (retire le bandeau « Development mode » et les limites de 100 utilisateurs / 100 e-mails par mois).
 - **Sécurité au niveau des lignes (RLS) dans Postgres**, en seconde barrière derrière le filtre par entreprise.
 - **Transfert de propriété et suppression d'un espace de travail** ; quitter un espace soi-même.
@@ -52,3 +53,8 @@ Idées notées en chemin, hors périmètre du MVP. On n'y touche pas maintenant.
 - **Dire au second Validator qui a décidé** quand sa carte disparaît (« Already handled » sans nom aujourd'hui).
 - **Plus de 300 fichiers dans une pull request** : la carte en liste 300 et le dit ; le risque est calculé sur cette partie seulement.
 - **Annuler « Later » à distance** : les cartes mises de côté le sont sur l'appareil seulement (un autre téléphone les montre encore).
+- **Journal d'audit : filtres** (par personne, par demande, par date) et export sur une période.
+- **Mode démo partagé** : aujourd'hui une décision sur une carte d'exemple reste sur l'appareil ; on pourrait la partager entre les appareils d'un espace pour une démonstration à plusieurs.
+- **Chemins protégés proposés à partir du contenu** des fichiers (un fichier qui importe Stripe, par exemple), pas seulement du nom des dossiers.
+- **Taille maximale par type de fichier** (ne pas compter les fichiers générés ou les fichiers de verrouillage des dépendances).
+- **Politique de sécurité du contenu (CSP)** sur toutes les pages, suppression de compte et d'espace, export des données d'une personne : voir `docs/SECURITE.md` §2.

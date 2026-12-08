@@ -55,6 +55,8 @@ export const orgs = pgTable("orgs", {
   name: text("name").notNull(),
   credentialMode: credentialModeEnum("credential_mode").default("subscription").notNull(),
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  /** Demo mode (PROMPT_MVP §6.13): when an Admin loaded the sample cards into this deck; `null` when off. */
+  demoAt: timestamp("demo_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
 
@@ -215,6 +217,10 @@ export const repos = pgTable(
     qaNotes: text("qa_notes"),
     /** How a Validator's merge is done on GitHub (PROMPT_MVP §6.9): "squash", "merge" or "rebase". */
     mergeMethod: text("merge_method").notNull().default("squash"),
+    /** The largest change one request may publish, in changed lines (PROMPT_MVP §6.10). `null` means our default. */
+    maxDiffLines: integer("max_diff_lines"),
+    /** Who may decide on this repository's cards, among the people who review. `null` means all of them. */
+    validatorIds: jsonb("validator_ids").$type<string[]>(),
     /** Set when the Admin disconnects it, or GitHub tells us the App lost access. */
     removedAt: timestamp("removed_at", { withTimezone: true }),
     createdAt: createdAt(),

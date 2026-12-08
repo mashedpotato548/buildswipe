@@ -270,21 +270,40 @@ export function createGitHub(config: GitHubAppConfig, fetchImpl: typeof fetch = 
      * request between the two would show). GitHub lists at most 300 files:
      * `complete` is false at that size, and the caller must refuse.
      */
-    async compare(token: string, repo: RepoRef, base: string, head: string): Promise<{ behindBy: number; aheadBy: number; files: string[]; complete: boolean } | null> {
+    async compare(token: string, repo: RepoRef, base: string, head: string): Promise<{ behindBy: number; aheadBy: number; files: string[]; lines: number; complete: boolean } | null> {
       const side = (name: string) => name.split("/").map(encodeURIComponent).join("/");
       const { status, json } = await call("compare", "GET", api(`${repoPath(repo)}/compare/${side(base)}...${side(head)}?per_page=1`), { token, allow: [404] });
       if (status === 404 || !isObject(json) || !Array.isArray(json.files)) return null;
       const files: string[] = [];
       let readable = true;
+      // Lines added plus lines removed, as GitHub counts them (a binary file counts for none).
+      let lines = 0;
       for (const file of json.files) {
         const name = isObject(file) ? str(file.filename) : null;
         if (!name) readable = false;
         else files.push(name);
+        if (isObject(file)) lines += (num(file.additions) ?? 0) + (num(file.deletions) ?? 0);
         // A renamed file leaves its old place: both names count as changed.
         const previous = isObject(file) ? str(file.previous_filename) : null;
         if (previous) files.push(previous);
       }
-      return { behindBy: num(json.behind_by) ?? 0, aheadBy: num(json.ahead_by) ?? 0, files, complete: readable && json.files.length < 300 };
+      return { behindBy: num(json.behind_by) ?? 0, aheadBy: num(json.ahead_by) ?? 0, files, lines, complete: readable && json.files.length < 300 };
+    },
+
+    /**
+     * The folders of a commit (or branch), by name only (no file is opened). Used to
+     * suggest protected paths. `null` when the tree cannot be read; a very
+     * large repository gives what GitHub returned before it cut the list.
+     */
+    async listFolders(token: string, repo: RepoRef, ref: string): Promise<string[] | null> {
+      const { status, json } = await call("tree", "GET", api(`${repoPath(repo)}/git/trees/${encodeURIComponent(ref)}?recursive=1`), { token, allow: [404, 409] });
+      if (status !== 200 || !isObject(json) || !Array.isArray(json.tree)) return null;
+      const folders: string[] = [];
+      for (const entry of json.tree) {
+        const path = isObject(entry) && entry.type === "tree" ? str(entry.path) : null;
+        if (path) folders.push(path);
+      }
+      return folders;
     },
 
     async putFile(

@@ -2,6 +2,7 @@ import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { mergeBlockers } from "@/features/deck/merge-rules";
 import { assessRisk } from "@/features/deck/risk";
 import { REJECT_REASONS, type DeckCard, type DecisionAction, type MergeBlocker, type QaCriterion, type RejectReason } from "@/features/deck/types";
+import { mayDecideOn, mergeMethodOf } from "@/features/repos/settings";
 import { pullTitle } from "@/features/requests/pull-body";
 import { cleanText, SPEC_LIMITS } from "@/features/requests/spec";
 import { m } from "@/i18n";
@@ -15,7 +16,7 @@ import { readSnapshot, refreshCard, snapshotIsStale, type CardSnapshot, type Pul
 import { notifyUser } from "./notify";
 import { requestPreview, stopRequestPreviews } from "./previews";
 import { qaOutcomes, type QaRun } from "./qa";
-import { currentQa, launchBuild, move, reload, repoOf, specOf, stateOf, type RequestDeps, type RequestRow } from "./requests";
+import { channels, currentQa, launchBuild, move, reload, repoOf, specOf, stateOf, type RequestDeps, type RequestRow } from "./requests";
 
 /**
  * The Validators' deck with real cards (PROMPT_MVP §6.9), and the three
@@ -110,10 +111,10 @@ export async function settleOutside(db: Db, deps: RequestDeps, row: RequestRow, 
     now,
   );
   if (!moved) return null;
-  await stopRequestPreviews(db, deps.sandbox, row.id, now);
+  await endPreview(db, deps, row, now);
   await recordAudit(db, { orgId: row.orgId, actorId: null, action: fate === "merged" ? "request.mergedOnGithub" : "request.closedOnGithub", detail: { request: row.number, pull: row.pullNumber } });
   if (row.requesterId) {
-    await notifyUser(db, deps.push, { userId: row.requesterId, orgId: row.orgId, event: { kind: fate === "merged" ? "request.merged" : "request.rejected", requestId: row.id, title: titleOf(row) } }, now);
+    await notifyUser(db, channels(deps), { userId: row.requesterId, orgId: row.orgId, event: { kind: fate === "merged" ? "request.merged" : "request.rejected", requestId: row.id, title: titleOf(row) } }, now);
   }
   return moved;
 }
@@ -166,8 +167,11 @@ export async function listCards(db: Db, deps: RequestDeps, scope: Scope, now = n
     .orderBy(asc(requests.sentAt), asc(requests.number))
     .limit(MAX_CARDS);
 
+  // A repository may name its Validators (PROMPT_MVP §6.10): the others do not get its cards.
+  const mine = waiting.filter((item) => mayDecideOn(item.repo.validatorIds, scope.userId));
+
   // A look at the deck is also the clock that reads GitHub again, a few cards at a time.
-  const stale = waiting.filter((item) => item.repo.removedAt === null && snapshotIsStale(item.row, now)).slice(0, REFRESH_PER_LOOK);
+  const stale = mine.filter((item) => item.repo.removedAt === null && snapshotIsStale(item.row, now)).slice(0, REFRESH_PER_LOOK);
   const fresh = new Map<string, { snapshot: CardSnapshot | null; fate: PullFate }>();
   await Promise.all(
     stale.map(async (item) => {
@@ -178,7 +182,7 @@ export async function listCards(db: Db, deps: RequestDeps, scope: Scope, now = n
   );
 
   const cards: DeckCard[] = [];
-  for (const item of waiting) {
+  for (const item of mine) {
     const read = fresh.get(item.row.id);
     if (read && (read.fate === "merged" || read.fate === "closed")) {
       // Merged or closed on GitHub while the card waited (and no webhook told us): there is no card any more.
@@ -224,6 +228,12 @@ async function finish(db: DbOrTx, requestId: string, id: string, result: Decisio
   return result;
 }
 
+/** A decided request needs no sandbox any more (PROMPT_MVP §10): destroyed, and written in the log. */
+async function endPreview(db: Db, deps: RequestDeps, row: RequestRow, now: Date): Promise<void> {
+  const stopped = await stopRequestPreviews(db, deps.sandbox, row.id, now);
+  if (stopped > 0) await recordAudit(db, { orgId: row.orgId, actorId: null, action: "preview.stopped", detail: { request: row.number, kind: "request" } });
+}
+
 const BLOCKER_KINDS = new Set<string>(["checks_failing", "checks_pending", "conflict", "head_moved", "qa_failed", "github_refused"]);
 function storedBlockers(value: unknown): MergeBlocker[] {
   if (!Array.isArray(value)) return [];
@@ -251,6 +261,9 @@ export async function decideCard(db: Db, deps: RequestDeps, scope: Scope, reques
     .where(and(eq(requests.id, requestId), eq(requests.orgId, scope.orgId)))
     .limit(1);
   if (!row) throw new AppError("notFound");
+  // The role is not enough where the repository names its Validators.
+  const [rules] = await db.select({ validatorIds: repos.validatorIds }).from(repos).where(eq(repos.id, row.repoId)).limit(1);
+  if (!mayDecideOn(rules?.validatorIds, scope.userId)) throw new AppError("forbidden");
 
   const note = cleanText(input.note ?? "", SPEC_LIMITS.feedback);
   const reason = isReason(input.reason) ? input.reason : null;
@@ -304,7 +317,7 @@ async function merge(db: Db, deps: RequestDeps, scope: Scope, row: RequestRow, n
     const token = await deps.github.installationToken(repo.installationId, repo.githubRepoId, { contents: "write", pull_requests: "write" });
     if (!token) throw new Error("no token to merge with");
     if (snapshot.draft) await deps.github.markPullReady(token, snapshot.nodeId);
-    const method = repo.mergeMethod === "merge" || repo.mergeMethod === "rebase" ? repo.mergeMethod : "squash";
+    const method = mergeMethodOf(repo.mergeMethod);
     const [validator] = await db.select({ name: users.name }).from(users).where(eq(users.id, scope.userId)).limit(1);
     const outcome = await deps.github.mergePull(token, repo, row.pullNumber, {
       // Only the commit that was checked and tested: if the branch moved, GitHub refuses.
@@ -339,9 +352,9 @@ async function merge(db: Db, deps: RequestDeps, scope: Scope, row: RequestRow, n
     if (stateOf(current) !== "merged") return { outcome: "gone" };
     await db.update(requests).set({ decision: "merge", decidedBy: scope.userId }).where(and(eq(requests.id, row.id), isNull(requests.decidedBy)));
   }
-  await stopRequestPreviews(db, deps.sandbox, row.id, now);
+  await endPreview(db, deps, row, now);
   await recordAudit(db, { orgId: row.orgId, actorId: scope.userId, action: "request.merged", detail: { request: row.number, pull: row.pullNumber, method: repo.mergeMethod } });
-  if (row.requesterId) await notifyUser(db, deps.push, { userId: row.requesterId, orgId: row.orgId, event: { kind: "request.merged", requestId: row.id, title: titleOf(row) } }, now);
+  if (row.requesterId) await notifyUser(db, channels(deps), { userId: row.requesterId, orgId: row.orgId, event: { kind: "request.merged", requestId: row.id, title: titleOf(row) } }, now);
   return { outcome: "done" };
 }
 
@@ -363,9 +376,9 @@ async function reject(db: Db, deps: RequestDeps, scope: Scope, row: RequestRow, 
       .set({ decision: "reject", decidedBy: scope.userId, decisionReason: why.reason, decisionNote: why.note || null })
       .where(and(eq(requests.id, row.id), isNull(requests.decidedBy)));
   }
-  await stopRequestPreviews(db, deps.sandbox, row.id, now);
+  await endPreview(db, deps, row, now);
   await recordAudit(db, { orgId: row.orgId, actorId: scope.userId, action: "request.rejected", detail: { request: row.number, ...(why.reason ? { reason: why.reason } : {}) } });
-  if (row.requesterId) await notifyUser(db, deps.push, { userId: row.requesterId, orgId: row.orgId, event: { kind: "request.rejected", requestId: row.id, title: titleOf(row) } }, now);
+  if (row.requesterId) await notifyUser(db, channels(deps), { userId: row.requesterId, orgId: row.orgId, event: { kind: "request.rejected", requestId: row.id, title: titleOf(row) } }, now);
   return { outcome: "done" };
 }
 
@@ -380,7 +393,7 @@ async function askChanges(db: Db, deps: RequestDeps, scope: Scope, row: RequestR
   if (!asked) return { outcome: "gone" };
   await db.insert(requestFeedback).values({ orgId: row.orgId, requestId: row.id, authorId: scope.userId, kind: "validator", text: note, round, createdAt: now });
   await recordAudit(db, { orgId: row.orgId, actorId: scope.userId, action: "request.changesRequested", detail: { request: row.number, round } });
-  if (row.requesterId) await notifyUser(db, deps.push, { userId: row.requesterId, orgId: row.orgId, event: { kind: "request.changes", requestId: row.id, title: titleOf(row), round } }, now);
+  if (row.requesterId) await notifyUser(db, channels(deps), { userId: row.requesterId, orgId: row.orgId, event: { kind: "request.changes", requestId: row.id, title: titleOf(row), round } }, now);
 
   // Too many runs this hour: the request waits in "changes requested" and the Requester starts the agent.
   const allowed = await consumeRate(db, `requestBuild:${row.orgId}`, RATE_RULES.requestBuild, now).then(

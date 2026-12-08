@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import { getDemoCards, isDemoCardId } from "@/features/demo/sample-cards";
 import { api } from "@/lib/api";
 import { POLL_MS, usePolling } from "@/lib/use-polling";
 import type { QaMedia } from "@/server/services/qa";
 import { Deck } from "./deck";
 import { workspaceDeckKey } from "./deck-storage";
-import { postDecision, type DecisionSender } from "./send-decision";
+import { postDecision, sendSampleDecision, type DecisionSender } from "./send-decision";
 import type { DeckCard, QaCriterion } from "./types";
 import type { DeckOptions } from "./use-deck";
 
@@ -28,20 +29,27 @@ function ordered(cards: DeckCard[], first: string | null): DeckCard[] {
  * A workspace's deck: the real cards (PROMPT_MVP §6.9). The list is the
  * server's and is asked for again every five seconds; decisions go to the
  * server, which applies the rules again before anything reaches GitHub.
+ *
+ * In demo mode (PROMPT_MVP §6.13) the sample cards follow the real ones. They
+ * are marked as samples and a decision on one never reaches a repository.
  */
-export function WorkspaceDeck({ slug, initial, first = null }: { slug: string; initial: DeckCard[]; first?: string | null }) {
-  const [cards, setCards] = useState(() => ordered(initial, first));
+export function WorkspaceDeck({ slug, initial, first = null, demo: initialDemo = null }: { slug: string; initial: DeckCard[]; first?: string | null; demo?: number | null }) {
+  const [real, setCards] = useState(() => ordered(initial, first));
+  const [demo, setDemo] = useState(initialDemo);
+  const cards = useMemo(() => (demo === null ? real : [...real, ...getDemoCards(demo)]), [real, demo]);
 
   usePolling(async () => {
-    const result = await api<{ cards: DeckCard[] }>("GET", `/api/w/${slug}/cards`);
+    const result = await api<{ cards: DeckCard[]; demo?: number | null }>("GET", `/api/w/${slug}/cards`);
     // A failed look changes nothing: the cards on screen stay until the server answers again.
     if (!result.ok) return;
     const next = ordered(result.cards, first);
     setCards((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+    setDemo(typeof result.demo === "number" ? result.demo : null);
   }, POLL_MS);
 
   const options = useMemo<DeckOptions>(() => {
     const sender: DecisionSender = (decision, sendOptions) => {
+      if (isDemoCardId(decision.cardId)) return sendSampleDecision(decision, sendOptions);
       const request = requestOf(decision.cardId);
       if (!request) return Promise.resolve({ outcome: "gone" });
       return postDecision(`/api/w/${slug}/cards/${request.id}/decision`, decision, { round: request.round }, sendOptions);

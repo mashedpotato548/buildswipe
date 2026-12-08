@@ -43,6 +43,13 @@
       "when": 1796747716187,
       "tag": "0005_cards",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796750080399,
+      "tag": "0006_settings",
+      "breakpoints": true
     }
   ]
 }

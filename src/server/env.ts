@@ -48,6 +48,18 @@ export function vapidKeys(): { publicKey: string; privateKey: string; subject: s
   return { publicKey, privateKey, subject: read("VAPID_SUBJECT") ?? appUrl() };
 }
 
+/**
+ * E-mail through Resend, as a complement to push (PROMPT_MVP §6.11). Optional:
+ * without the key and a sender address, no e-mail is ever sent. The stand-in
+ * address is for tests and is ignored on a hosted deployment.
+ */
+export function emailConfig(): { apiKey: string; from: string; baseUrl: string | null } | null {
+  const apiKey = read("RESEND_API_KEY");
+  const from = read("EMAIL_FROM");
+  if (!apiKey || !from) return null;
+  return { apiKey, from, baseUrl: isHosted() ? null : read("RESEND_BASE_URL") };
+}
+
 /** The public address of this deployment, without a trailing slash. */
 export function appUrl(): string {
   const explicit = read("APP_URL");

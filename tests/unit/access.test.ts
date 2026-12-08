@@ -7,11 +7,12 @@ describe("roles (PROMPT_MVP §3)", () => {
     for (const permission of PERMISSIONS) expect(can("admin", permission), permission).toBe(true);
   });
 
-  it("lets the Validator review the deck and nothing else", () => {
+  it("lets the Validator review the deck and read the audit log, and nothing else", () => {
     expect(PERMISSIONS.filter((permission) => can("validator", permission))).toEqual([
       "team.view",
       "deck.view",
       "deck.decide",
+      "audit.view",
     ]);
   });
 

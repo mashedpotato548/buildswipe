@@ -329,3 +329,57 @@ Pour reprendre après une interruption : lire `CLAUDE.md`, puis la dernière ent
 - GitHub répond `pending` pour un commit **sans aucun statut** : sans regarder le nombre de statuts, toutes les cartes des dépôts sans CI seraient restées bloquées.
 - Le faux GitHub renvoie des copies des pull requests : pour en modifier une dans un test, passer par `setPullState`.
 - Un Validator n'a pas de lien « Requests » dans la barre (il a « Deck », « Team », « Settings ») : ne pas l'utiliser dans un test de Validator.
+
+## Session 8 — 8 décembre 2026 (étape 8)
+
+### État
+
+- **Étape 8 : construite et testée ici avec les services de remplacement. C'est la dernière étape du plan : tout le code du MVP est écrit.**
+- **Rien n'a encore tourné sur les vrais services.** Le MVP n'est donc pas « terminé » au sens du brief (§10) : il le sera quand le parcours complet aura été fait sur le dépôt de démonstration, en production, depuis un téléphone. Cela dépend des tâches manuelles du fondateur (`docs/COMPTES.md`).
+- **Version en ligne : seule la réussite du déploiement est contrôlée.**
+
+### Ce qui existe
+
+- **Page « Rules » d'un dépôt** (Admin uniquement, depuis la page du dépôt) : chemins protégés (un motif par ligne, valeurs par défaut préremplies, dossiers sensibles du dépôt proposés), taille maximale d'un changement en lignes (2 000 par défaut), méthode de fusion (squash, merge, rebase), Validators autorisés (tous, ou une liste), QA filmée oui ou non, notes pour le testeur.
+- **Ces réglages sont appliqués par le serveur** : un changement trop gros n'est pas publié et le Requester lit pourquoi ; un chemin protégé ajouté bloque l'agent ; la fusion utilise la méthode choisie ; seuls les Validators de la liste voient les cartes du dépôt, sont prévenus et décident.
+- **Journal d'audit** : page « Audit log » (Settings → Audit log) pour les Admins et les Validators. Qui a demandé, confirmé, envoyé, fusionné, refusé, changé un réglage, et quand. Rien n'y est modifiable. **Export CSV**.
+- **La destruction de la sandbox** après une fusion ou un refus est écrite au journal.
+- **Mode démonstration** : Settings → « Load demo data » (Admin uniquement) met dans le deck cinq cartes d'exemple marquées « Sample », avec de vraies vidéos de QA. Aucune décision sur ces cartes ne touche un dépôt. « Remove demo data » les enlève.
+- **E-mail en complément des notifications**, envoyé seulement si une clé Resend et une adresse d'expédition sont configurées. Facultatif.
+- **`docs/SECURITE.md`** : ce qui est protégé (avec le test qui le prouve), ce qui ne l'est pas encore (15 points), ce qu'un développeur humain doit relire avant le premier client payant (14 points), et ce qu'il faut vérifier avec les vrais comptes.
+- Base : colonnes `max_diff_lines` et `validator_ids` sur `repos`, `demo_at` sur `orgs` (migration `0006_settings`). Routes : `PATCH /api/w/<espace>/repos/<id>`, `/api/w/<espace>/audit`, `/api/w/<espace>/audit/export`, `/api/w/<espace>/demo`. Nouvelle permission `audit.view`. Les fichiers de workflow ne changent pas (version 4).
+
+### Vérifié ici
+
+- `npm run check` vert : typage, lint, **439 tests unitaires**, **214 tests de bout en bout** (téléphone + ordinateur ; 4 ignorés comme avant).
+- Dans un vrai navigateur, téléphone et ordinateur : un Admin règle un dépôt (rebase, 60 lignes, une seule Validator, un dossier détecté ajouté), les réglages restent après rechargement ; une demande trop grosse et une demande qui touche le dossier protégé sont refusées et expliquées ; la carte n'arrive que chez la Validator de la liste ; l'Admin hors liste reçoit un refus du serveur ; la fusion part en « rebase » ; le journal d'audit montre toute l'histoire ; le fichier CSV se télécharge avec les bonnes lignes ; un Requester n'a ni journal ni page de réglages.
+- Mode démo dans un vrai navigateur : les cinq cartes arrivent toutes seules chez la Validator, marquées « Sample » ; une vraie vidéo se lit ; fusionner une carte d'exemple n'appelle que la route d'exemple ; « Remove demo data » vide le deck de tout le monde.
+- Côté serveur : un Validator, un Requester ou une autre entreprise ne peut ni lire ni changer les réglages ; la liste des Validators refuse un Requester, un inconnu, un membre d'une autre entreprise et une liste vide ; le journal se lit page par page sans perdre ni répéter de ligne ; un curseur fabriqué est refusé ; une cellule CSV commençant par `=` est neutralisée ; l'e-mail n'est envoyé ni en double, ni pendant les heures calmes, ni quand les notifications sont coupées.
+- Captures d'écran regardées (téléphone et ordinateur, clair et sombre) : page d'un dépôt, « Rules », réglages avec « Demo data », journal d'audit, deck avec les cartes d'exemple. Rien hors du système de design.
+
+### À vérifier avec les vrais comptes (rien de ceci n'a tourné en vrai)
+
+1. **Le parcours complet du brief §10**, sur le dépôt de démonstration, en production, depuis un téléphone :
+   1. se connecter comme Requester, relier son abonnement Claude, écrire « Add a button to export the list as CSV » ;
+   2. confirmer la fiche ;
+   3. suivre l'avancement, ouvrir l'aperçu, cliquer sur le nouveau bouton ;
+   4. regarder les vidéos de QA ;
+   5. envoyer au CTO ;
+   6. comme Validator : recevoir la notification, ouvrir la carte, regarder la QA, swiper à droite ;
+   7. constater sur GitHub que la pull request est fusionnée, que la sandbox est détruite, et lire l'histoire dans « Audit log ».
+   Puis : refuser une autre demande avec un motif ; demander un ajustement sur une troisième ; vérifier qu'une demande dont un test de QA échoue ne peut pas être fusionnée d'un swipe.
+2. **La lecture de la liste des dossiers** d'un vrai dépôt par l'App GitHub (page « Rules », encadré « Found in this repository »).
+3. **Le nombre de lignes** que GitHub renvoie pour un vrai commit (limite de taille).
+4. **Resend**, si le fondateur le configure : envoi réel, domaine vérifié, limites de l'offre gratuite.
+5. Tous les points « à vérifier avec les vrais comptes » des sessions 3 à 7, et `docs/SECURITE.md` §4.
+
+### Prochaine étape
+
+Le code est fini. Il reste **les tâches manuelles du fondateur**, à donner une par une dans l'ordre de `docs/COMPTES.md` (« Vos tâches, dans l'ordre »), en attendant sa confirmation entre chacune. Ensuite : faire ensemble le parcours du point 1 ci-dessus, et corriger ce que les vrais services révéleront.
+
+### Pièges rencontrés
+
+- Pendant les 5 secondes d'annulation, la ligne « N cards waiting » du deck est remplacée par la barre d'annulation : dans un test, lire le compteur de la barre de navigation à ce moment-là.
+- GitHub lit un arbre par identifiant de commit ou par nom de branche ; le faux GitHub ne connaissait que les branches.
+- Le site de documentation de Resend n'est pas lisible depuis les sessions : l'API a été lue dans le kit officiel `resend`.
+- `toEqual` de Vitest compte une propriété présente même si elle vaut `false` : la réponse de `notifyUser` ne mentionne l'e-mail que là où l'e-mail existe.

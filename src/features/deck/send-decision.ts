@@ -49,7 +49,8 @@ export async function postDecision(url: string, decision: PendingDecision, extra
     throw new DecisionError("network");
   }
   // The card is not there any more (or never was, for this person): nothing left to decide.
-  if (response.status === 404 || response.status === 409) return { outcome: "gone" };
+  // 403: the repository's list of Validators changed while the card was on screen.
+  if (response.status === 403 || response.status === 404 || response.status === 409) return { outcome: "gone" };
   if (!response.ok) throw new DecisionError("server");
   const body: unknown = await response.json().catch(() => null);
   const outcome = typeof body === "object" && body !== null ? (body as { outcome?: unknown }).outcome : null;

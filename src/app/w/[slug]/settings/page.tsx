@@ -9,7 +9,8 @@ import { can } from "@/features/access/roles";
 import { m } from "@/i18n";
 import { authMode, vapidKeys } from "@/server/env";
 import { requireWorkspace } from "@/server/page";
-import { listOrgsFor } from "@/server/services/orgs";
+import { DemoSwitch } from "@/features/demo/demo-switch";
+import { demoStamp, listOrgsFor } from "@/server/services/orgs";
 import { getNotificationPrefs } from "@/server/services/push";
 
 export const metadata: Metadata = { title: m.settings.title };
@@ -17,7 +18,7 @@ export const metadata: Metadata = { title: m.settings.title };
 async function Settings({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const { db, viewer, scope } = await requireWorkspace(slug);
-  const [prefs, orgs] = await Promise.all([getNotificationPrefs(db, viewer), listOrgsFor(db, viewer)]);
+  const [prefs, orgs, demo] = await Promise.all([getNotificationPrefs(db, viewer), listOrgsFor(db, viewer), demoStamp(db, scope)]);
   return (
     <PageFrame title={m.settings.title}>
       <NotificationSettings
@@ -25,7 +26,7 @@ async function Settings({ params }: { params: Promise<{ slug: string }> }) {
         initial={{ push: prefs.push, quietStart: prefs.quietStart, quietEnd: prefs.quietEnd, timeZone: prefs.timeZone }}
       />
 
-      {can(scope.role, "workspace.configure") || can(scope.role, "request.create") ? (
+      {can(scope.role, "workspace.configure") || can(scope.role, "request.create") || can(scope.role, "audit.view") ? (
         <Section title={m.settings.workspace.title}>
           <Rows data-testid="workspace-setup">
             {can(scope.role, "workspace.configure") ? (
@@ -50,7 +51,24 @@ async function Settings({ params }: { params: Promise<{ slug: string }> }) {
                 </Link>
               </li>
             ) : null}
+            {can(scope.role, "audit.view") ? (
+              <li className="flex items-center gap-1.5 p-1.5">
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold">{m.settings.workspace.audit}</p>
+                  <p className="text-small text-muted">{m.settings.workspace.auditBody}</p>
+                </div>
+                <Link href={`/w/${scope.orgSlug}/audit`} className={buttonClass("secondary", "sm")} data-testid="open-audit">
+                  {m.settings.workspace.open}
+                </Link>
+              </li>
+            ) : null}
           </Rows>
+        </Section>
+      ) : null}
+
+      {can(scope.role, "workspace.configure") ? (
+        <Section title={m.settings.demo.title}>
+          <DemoSwitch slug={scope.orgSlug} initial={demo !== null} />
         </Section>
       ) : null}
 

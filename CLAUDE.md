@@ -63,7 +63,8 @@ installed in the cloud sessions).
 Anthropic API through `@anthropic-ai/sdk` 1.18 (our own key; model id in
 `ANTHROPIC_MODEL`, default `claude-haiku-5-5`).
 
-Not yet wired (later steps): Resend.
+Resend through its official kit `resend` 6.43 (optional: e-mail as a complement
+to push, only when `RESEND_API_KEY` and `EMAIL_FROM` are set).
 
 The founder does every manual task (accounts, keys, GitHub clicks) at the END
 of development: build each step against the stand-ins in `tests/support`,
@@ -79,7 +80,9 @@ src/app/                 routes
                          (makes the keys, creates the GitHub App)
   welcome, sign-in/up    signed-in entry, Clerk pages
   w/[slug]/…             a workspace: deck, requests, team, settings,
-                         repos (connect + checklist), claude (Connect Claude)
+                         repos (connect + checklist; repos/[id]/rules: the
+                         repository's rules), claude (Connect Claude),
+                         audit (the audit log)
   api/…                  every handler is built with route() from server/http
 src/proxy.ts             Clerk middleware (only when its keys exist)
 src/design/tokens.ts     design tokens — single source of truth
@@ -93,13 +96,17 @@ src/features/qa/         QA player; run.ts (pure rules of a QA run);
                          runner/ (driver.mjs: the browser tool server the QA
                          agent uses; finish.mjs: convert and upload; both are
                          embedded in the workflow file)
-src/features/demo/       sample cards and recordings
+src/features/demo/       sample cards and recordings; demo-switch.tsx ("Load
+                         demo data")
+src/features/audit/      the audit log screen; format.ts (pure: wording, CSV)
 src/features/access/     roles, permissions, input cleaning (pure)
 src/features/team/       team and welcome screens
 src/features/notifications/  push planning (pure), settings screen, VAPID
 src/features/github/     pure: workflow file templates, secret names,
                          checklist, reading a run, App manifest
-src/features/repos/      repositories list and connection checklist
+src/features/repos/      repositories list and connection checklist;
+                         settings.ts (pure rules of a repository's settings),
+                         repo-settings-screen.tsx (the "Rules" page)
 src/features/claude/     the "Connect Claude" guide
 src/features/preview/     preview: configuration format, phases, the scripts
                          run inside a sandbox, the gate, the setup screen
@@ -121,6 +128,7 @@ src/server/              server only
   storage/               StorageProvider: Vercel Blob (private), local stand-in
   ai/                    spec writer, card summary from the diff (Anthropic
                          API, our key)
+  email.ts               EmailSender: Resend, optional
   crypto.ts              seal/unseal (AES-256-GCM, bound to a context)
   run-http.ts            runRoute(): callbacks from our workflow runs
   services/              orgs, members, invitations, push, notify, audit,
@@ -128,7 +136,9 @@ src/server/              server only
                          preview-config, previews, workflow-jobs, requests,
                          qa, attachments, card-snapshot (what a card shows,
                          read on GitHub), cards (the deck and the decisions),
-                         request-deps (the real services a request needs)
+                         request-deps (the real services a request needs),
+                         repo-settings (a repository's rules), audit (write,
+                         list, export)
   db/                    Drizzle schema and client
 drizzle/                 versioned SQL migrations
 public/sw.js             service worker (push only)
@@ -141,7 +151,8 @@ tests/sandbox/           slow run of demo-repo in the stand-in sandbox
 e2b/template.mjs         the E2B template (Node, Python, PHP, Postgres, Redis)
 demo-repo/               the demo customer app ("Atlas Trading"); a separate
                          project, to be pushed to its own repository later
-docs/                    brief, decisions, journal, accounts, later ideas
+docs/                    brief, decisions, journal, accounts, later ideas,
+                         SECURITE.md (what is protected, what is not yet)
 ```
 
 ## Server rules — enforced by tests
@@ -262,6 +273,27 @@ docs/                    brief, decisions, journal, accounts, later ideas
   only; sample cards live on `/sample`.
 - Commit title and message of a merge come from the confirmed sheet and our
   own words, never from the agent.
+
+## Rules, audit and demo — enforced by tests
+
+- A repository's rules are saved only by `updateRepoSettings` (Admin). The
+  list of Validators can only name members whose role already lets them
+  decide: `mayDecideOn` narrows who decides, it never grants. It applies in
+  `listCards`, `decideCard` and `notifyReviewers`.
+- The size limit is counted by GitHub on the commit (`compare().lines`), never
+  taken from the run. `.github/workflows/**`, `.git/**` and `.buildswipe/**`
+  stay protected whatever the settings say.
+- The audit log is append-only: `recordAudit` writes, nothing updates or
+  deletes. No free text in a line (ids, numbers, repository names, names of
+  changed settings). A new `AuditAction` needs its words in `m.audit.actions`
+  (a test compares them).
+- The CSV export goes through `csvCell` (formula cells defused) and `route()`.
+- Demo mode stores one timestamp (`orgs.demo_at`). Sample cards are added by
+  the deck on the device, marked `demo`, and their decisions go to
+  `/api/demo/decisions`: they never reach `decideCard` nor GitHub.
+- E-mail follows the push decision (off, quiet hours, once per change), is
+  plain text, links only to our own site, and never blocks what it announces.
+  `RESEND_BASE_URL` (the stand-in) is ignored whenever `VERCEL` is set.
 
 ## Design rules (brief §5.2) — enforced by tests
 

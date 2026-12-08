@@ -198,6 +198,19 @@ const samples: Sample[] = [
   },
 ];
 
+/**
+ * The sample cards as a workspace's deck shows them in demo mode: marked as
+ * samples, and with ids tied to the moment they were loaded, so loading them
+ * again brings back the ones already decided on a device.
+ */
+export function getDemoCards(loadedAt: number): DeckCard[] {
+  return getSampleCards(loadedAt).map((card) => ({ ...card, id: `${card.id}@${loadedAt}`, demo: true }));
+}
+
+export function isDemoCardId(id: string): boolean {
+  return id.startsWith("demo-");
+}
+
 /** Sample cards, with ages counted back from `now`. */
 export function getSampleCards(now: number): DeckCard[] {
   return samples.map(({ minutesAgo, ...card }) => ({
